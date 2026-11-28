@@ -363,7 +363,7 @@ function extractHorseName(r: any): string | null {
       return r.horse.trim();
     }
     if (typeof r.horse === 'object' && r.horse) {
-      const nested = r.horse.name || r.horse.horseName || r.horse.title;
+      const nested = r.horse.name || r.horse.horseName || r.horse.title || r.horse.horse_name;
       if (typeof nested === 'string' && nested.trim()) return nested.trim();
     }
 
@@ -389,10 +389,16 @@ function extractHorseName(r: any): string | null {
 
 /**
  * Helper to extract runners array from various JSON shapes.
+ * Supports:
+ * - Structured arrays: runners, entries_detail, horses, entries, starters, etc.
+ * - Stringified pipe/comma-delimited entries lines from equibase-us-horse-racing-scraper
  */
 function extractRunnersArray(item: any): any[] {
   if (!item || typeof item !== 'object') return [];
 
+  // Check structured arrays (including entries_detail / entriesDetail used by equibase scraper)
+  if (Array.isArray(item.entries_detail) && item.entries_detail.length > 0) return item.entries_detail;
+  if (Array.isArray(item.entriesDetail) && item.entriesDetail.length > 0) return item.entriesDetail;
   if (Array.isArray(item.runners) && item.runners.length > 0) return item.runners;
   if (Array.isArray(item.horses) && item.horses.length > 0) return item.horses;
   if (Array.isArray(item.entries) && item.entries.length > 0) return item.entries;
@@ -408,11 +414,45 @@ function extractRunnersArray(item: any): any[] {
 
   const subObj = item.race || item.raceCard || item.race_card || item.card || item.details;
   if (subObj && typeof subObj === 'object') {
+    if (Array.isArray(subObj.entries_detail) && subObj.entries_detail.length > 0) return subObj.entries_detail;
+    if (Array.isArray(subObj.entriesDetail) && subObj.entriesDetail.length > 0) return subObj.entriesDetail;
     if (Array.isArray(subObj.runners) && subObj.runners.length > 0) return subObj.runners;
     if (Array.isArray(subObj.horses) && subObj.horses.length > 0) return subObj.horses;
     if (Array.isArray(subObj.entries) && subObj.entries.length > 0) return subObj.entries;
     if (Array.isArray(subObj.starters) && subObj.starters.length > 0) return subObj.starters;
     if (Array.isArray(subObj.results) && subObj.results.length > 0) return subObj.results;
+  }
+
+  // Check if entries is a newline or pipe-separated string from the equibase actor
+  // Format: "post, horse, jockey, trainer, weight, ml_odds" (one per line or pipe-delimited)
+  const rawEntriesStr = typeof item.entries === 'string' ? item.entries : (typeof subObj?.entries === 'string' ? subObj.entries : null);
+  if (rawEntriesStr && rawEntriesStr.trim()) {
+    const lines = rawEntriesStr.split(/\r?\n|\|/).map((l: string) => l.trim()).filter(Boolean);
+    const parsedEntries: any[] = [];
+    for (const line of lines) {
+      const parts = line.split(',').map((p: string) => p.trim());
+      if (parts.length >= 2) {
+        // parts[0]: post or program number, parts[1]: horse name, parts[2]: jockey, parts[3]: trainer, parts[4]: weight, parts[5]: ml odds
+        const postOrProg = parts[0];
+        const horse = parts[1];
+        const jockey = parts[2] || null;
+        const trainer = parts[3] || null;
+        const mlOdds = parts[5] || parts[4] || null;
+        parsedEntries.push({
+          program_number: postOrProg,
+          post_position: postOrProg,
+          horse: horse,
+          jockey: jockey,
+          trainer: trainer,
+          morning_line: mlOdds
+        });
+      } else if (parts.length === 1 && parts[0]) {
+        parsedEntries.push({ horse: parts[0] });
+      }
+    }
+    if (parsedEntries.length > 0) {
+      return parsedEntries;
+    }
   }
 
   return [];
@@ -435,16 +475,30 @@ export function parseEquibaseItems(items: any[]): EquibaseRaceCard[] {
     const trackName = extractTrackName(item);
     const trackCode = extractTrackCode(item, trackName);
     const raceNumber = extractRaceNumber(item);
-    const dateStr = item.raceDate || item.race_date || item.date || item.eventDate || item.event_date || new Date().toISOString().split('T')[0];
+    // Normalize date format to YYYY-MM-DD (e.g., "11/28/2026" or "2026-11-28")
+    const rawDateStr = item.raceDate || item.race_date || item.date || item.eventDate || item.event_date || new Date().toISOString().split('T')[0];
+    let dateStr = String(rawDateStr).trim();
+    if (dateStr.includes('/')) {
+      const parts = dateStr.split('/');
+      if (parts.length === 3) {
+        if (parts[2].length === 4) {
+          // MM/DD/YYYY -> YYYY-MM-DD
+          dateStr = `${parts[2]}-${parts[0].padStart(2, '0')}-${parts[1].padStart(2, '0')}`;
+        } else if (parts[0].length === 4) {
+          // YYYY/MM/DD -> YYYY-MM-DD
+          dateStr = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+        }
+      }
+    }
 
-    const raceKey = `${trackCode}_${dateStr.replace(/-/g, '')}_R${raceNumber}`;
+    const raceKey = `${trackCode}_${dateStr.replace(/[^A-Za-z0-9]/g, '')}_R${raceNumber}`;
 
     if (!raceMap.has(raceKey)) {
       const postTimeMs = parseRacePostTime(item.postTime || item.post_time || item.post_time_ms || item.time || item.startTime || item.start_time, dateStr);
       let raceStatus: EquibaseRaceCard['status'] = 'STATUS_SCHEDULED';
 
       const rawStatus = String(item.status || item.raceStatus || item.race_status || '').toUpperCase();
-      if (rawStatus.includes('FINAL') || rawStatus.includes('OFFICIAL') || item.winningHorse || item.winning_horse || item.winner) {
+      if (rawStatus.includes('FINAL') || rawStatus.includes('OFFICIAL') || item.winningHorse || item.winning_horse || item.winner || item.winner_horse) {
         raceStatus = 'STATUS_FINAL';
       } else if (rawStatus.includes('RUNNING') || rawStatus.includes('IN_PROGRESS') || rawStatus.includes('LIVE')) {
         raceStatus = 'STATUS_IN_PROGRESS';
@@ -452,7 +506,7 @@ export function parseEquibaseItems(items: any[]): EquibaseRaceCard[] {
         raceStatus = 'STATUS_CANCELLED';
       }
 
-      const winHorseName = extractHorseName(item.winningHorse || item.winning_horse || item.winner);
+      const winHorseName = extractHorseName(item.winningHorse || item.winning_horse || item.winner || item.winner_horse);
 
       raceMap.set(raceKey, {
         raceId: raceKey,
@@ -463,11 +517,11 @@ export function parseEquibaseItems(items: any[]): EquibaseRaceCard[] {
         postTimeMs,
         distance: item.distance || item.dist || null,
         surface: item.surface || null,
-        purse: item.purse || null,
+        purse: item.purse || item.purse_usd || null,
         status: raceStatus,
         runners: [],
         winningHorse: winHorseName || null,
-        winningProgramNumber: item.winningProgramNumber || item.winning_program_number || item.winningProgram || item.winning_program || null,
+        winningProgramNumber: item.winningProgramNumber || item.winning_program_number || item.winner_program_number || item.winningProgram || item.winning_program || null,
         rawPayload: item || null
       });
     }
@@ -480,7 +534,7 @@ export function parseEquibaseItems(items: any[]): EquibaseRaceCard[] {
       for (const r of runnersArray) {
         const horseName = extractHorseName(r);
         if (!horseName) continue;
-        const mlOdds = r.morningLineOdds ?? r.morning_line_odds ?? r.morningLine ?? r.morning_line ?? r.mlOdds ?? r.ml_odds ?? r.odds ?? r.ml;
+        const mlOdds = r.morningLineOdds ?? r.morning_line_odds ?? r.morningLine ?? r.morning_line ?? r.live_odds ?? r.liveOdds ?? r.mlOdds ?? r.ml_odds ?? r.odds ?? r.ml;
         const rawFinishPos = r.finishPosition !== undefined ? Number(r.finishPosition) : (r.finish_position !== undefined ? Number(r.finish_position) : (r.finish !== undefined ? Number(r.finish) : undefined));
         const finishPos = rawFinishPos !== undefined && !isNaN(rawFinishPos) ? rawFinishPos : null;
         const programNum = r.programNumber ?? r.program_number ?? r.program ?? r.number ?? r.num ?? r.saddle ?? r.cloth ?? r.pp ?? r.postPosition ?? r.post_position ?? null;
@@ -509,7 +563,7 @@ export function parseEquibaseItems(items: any[]): EquibaseRaceCard[] {
       // Handle flat runner item
       const horseName = extractHorseName(item);
       if (horseName) {
-        const mlOdds = item.morningLineOdds ?? item.morning_line_odds ?? item.morningLine ?? item.morning_line ?? item.mlOdds ?? item.ml_odds ?? item.odds ?? item.ml;
+        const mlOdds = item.morningLineOdds ?? item.morning_line_odds ?? item.morningLine ?? item.morning_line ?? item.live_odds ?? item.liveOdds ?? item.mlOdds ?? item.ml_odds ?? item.odds ?? item.ml;
         const rawFinishPos = item.finishPosition !== undefined ? Number(item.finishPosition) : (item.finish_position !== undefined ? Number(item.finish_position) : (item.finish !== undefined ? Number(item.finish) : undefined));
         const finishPos = rawFinishPos !== undefined && !isNaN(rawFinishPos) ? rawFinishPos : null;
         const programNum = item.programNumber ?? item.program_number ?? item.program ?? item.number ?? item.num ?? item.saddle ?? item.cloth ?? item.pp ?? item.postPosition ?? item.post_position ?? null;
@@ -785,6 +839,16 @@ export async function fetchEquibaseScraperData(options: ApifyRunOptions = {}): P
     // 3. Trigger new synchronous actor run (~$0.27)
     const runUrl = `https://api.apify.com/v2/acts/${EQUIBASE_ACTOR_ID}/run-sync-get-dataset-items?token=${token}`;
     const targetDate = options.date || options.raceDate || new Date().toISOString().split('T')[0];
+    
+    // Equibase scraper requires raceDate in MM/DD/YYYY format (e.g., "11/28/2026")
+    let actorRaceDate = targetDate;
+    if (targetDate.includes('-')) {
+      const [year, month, day] = targetDate.split('-');
+      if (year && month && day) {
+        actorRaceDate = `${month}/${day}/${year}`;
+      }
+    }
+
     const targetTracks = (options.tracks && options.tracks.length > 0) ? options.tracks : (options.trackCodes && options.trackCodes.length > 0 ? options.trackCodes : undefined);
     const intendedUsage = options.sp_intended_usage || options.spIntendedUsage || 'Automated horse racing odds and race cards ingestion for ChainLink sports platform';
     const improvementSuggestions = options.sp_improvement_suggestions || options.spImprovementSuggestions || 'None';
@@ -792,7 +856,7 @@ export async function fetchEquibaseScraperData(options: ApifyRunOptions = {}): P
 
     const body = JSON.stringify({
       date: targetDate,
-      raceDate: targetDate,
+      raceDate: actorRaceDate,
       tracks: targetTracks,
       trackCodes: targetTracks,
       dataMode: options.dataMode || 'both',
@@ -1053,7 +1117,8 @@ export async function runDailyHorseRacingScheduleSync(db: any, options: ApifyRun
   error?: string;
 }> {
   const targetDate = options.date || new Date().toISOString().split('T')[0];
-  const targetTracks = options.tracks && options.tracks.length > 0 ? options.tracks : DEFAULT_CURATED_TRACKS;
+  // If options.tracks is explicitly passed as an array (even empty), respect it; otherwise default to undefined (all tracks) or curated
+  const targetTracks = options.tracks !== undefined ? options.tracks : undefined;
   const fetchResult = await fetchEquibaseScraperData({
     date: targetDate,
     tracks: targetTracks,

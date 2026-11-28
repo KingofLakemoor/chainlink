@@ -512,7 +512,7 @@ describe('Apify Equibase US Horse Racing Scraper Service', () => {
       await fetchEquibaseScraperData({ date: '2026-09-10', tracks: ['SAR', 'DMR'], forceRun: true });
       expect(capturedBody).toBeDefined();
       expect(capturedBody.date).toBe('2026-09-10');
-      expect(capturedBody.raceDate).toBe('2026-09-10');
+      expect(capturedBody.raceDate).toBe('09/10/2026');
       expect(capturedBody.tracks).toEqual(['SAR', 'DMR']);
       expect(capturedBody.trackCodes).toEqual(['SAR', 'DMR']);
       expect(capturedBody.dataMode).toBe('both');
@@ -624,6 +624,80 @@ describe('Apify Equibase US Horse Racing Scraper Service', () => {
       for (const payload of storedPayloads) {
         expect(containsUndefined(payload)).toBe(false);
       }
+    });
+
+    it('correctly parses entries_detail and date in MM/DD/YYYY from jungle_synthesizer scraper', () => {
+      const equibaseActorItem = {
+        race_id: 'AQU_20261128_R1',
+        race_date: '11/28/2026',
+        track_code: 'AQU',
+        track_name: 'Aqueduct',
+        race_number: 1,
+        post_time: '12:15 PM',
+        distance: '6 Furlongs',
+        surface: 'Dirt',
+        purse_usd: 75000,
+        entries_detail: [
+          {
+            program_number: '1',
+            post_position: 1,
+            horse: 'Speed Demon',
+            jockey: 'Irad Ortiz Jr.',
+            trainer: 'Todd Pletcher',
+            morning_line: '2/1',
+            is_scratched: false
+          },
+          {
+            program_number: '2',
+            post_position: 2,
+            horse: 'Golden Gate',
+            jockey: 'Jose Ortiz',
+            trainer: 'Chad Brown',
+            morning_line: '3/1',
+            is_scratched: false
+          }
+        ]
+      };
+
+      const cards = parseEquibaseItems([equibaseActorItem]);
+      expect(cards.length).toBe(1);
+      const card = cards[0];
+      expect(card.raceDate).toBe('2026-11-28');
+      expect(card.trackCode).toBe('AQU');
+      expect(card.raceNumber).toBe(1);
+      expect(card.purse).toBe(75000);
+      expect(card.runners.length).toBe(2);
+      expect(card.runners[0].horseName).toBe('Speed Demon');
+      expect(card.runners[0].programNumber).toBe('1');
+      expect(card.runners[0].morningLineOdds).toBe('2/1');
+      expect(card.runners[0].mlOddsNumber).toBe(2);
+      expect(card.runners[1].horseName).toBe('Golden Gate');
+      expect(card.runners[1].morningLineOdds).toBe('3/1');
+      expect(card.runners[1].mlOddsNumber).toBe(3);
+    });
+
+    it('correctly parses string pipe-delimited entries fallback from equibase scraper', () => {
+      const equibaseActorItem = {
+        race_id: 'CD_20261128_R3',
+        race_date: '2026-11-28',
+        track_code: 'CD',
+        track_name: 'Churchill Downs',
+        race_number: 3,
+        entries: '1, Fast Track, J. Velazquez, B. Baffert, 122, 5/2\n2, Blue Sky, T. Gaffalione, S. Asmussen, 122, 4/1'
+      };
+
+      const cards = parseEquibaseItems([equibaseActorItem]);
+      expect(cards.length).toBe(1);
+      const card = cards[0];
+      expect(card.runners.length).toBe(2);
+      expect(card.runners[0].horseName).toBe('Fast Track');
+      expect(card.runners[0].programNumber).toBe('1');
+      expect(card.runners[0].morningLineOdds).toBe('5/2');
+      expect(card.runners[0].mlOddsNumber).toBe(2.5);
+      expect(card.runners[1].horseName).toBe('Blue Sky');
+      expect(card.runners[1].programNumber).toBe('2');
+      expect(card.runners[1].morningLineOdds).toBe('4/1');
+      expect(card.runners[1].mlOddsNumber).toBe(4);
     });
   });
 });

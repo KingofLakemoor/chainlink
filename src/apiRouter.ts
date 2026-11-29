@@ -1923,7 +1923,7 @@ apiRouter.post("/admin/link4/add-matchups", validateAdmin, async (req, res) => {
 
 apiRouter.post("/admin/link4/sync-matchups", validateAdmin, async (req, res) => {
   try {
-    const { segmentId, forceRun, datasetId } = req.body;
+    const { segmentId, forceRun, datasetId, tracks } = req.body;
     if (!segmentId) {
       return res.status(400).json({ success: false, error: "Missing segmentId" });
     }
@@ -1935,6 +1935,9 @@ apiRouter.post("/admin/link4/sync-matchups", validateAdmin, async (req, res) => 
     }
 
     const segment = segmentDoc.data()!;
+    const segmentTracks = (tracks && Array.isArray(tracks) && tracks.length > 0)
+      ? tracks
+      : (segment.tracks && Array.isArray(segment.tracks) && segment.tracks.length > 0 ? segment.tracks : undefined);
     let leaguesToSync = segment.allowedSports && segment.allowedSports.length > 0
       ? segment.allowedSports
       : [];
@@ -2015,6 +2018,7 @@ apiRouter.post("/admin/link4/sync-matchups", validateAdmin, async (req, res) => 
         try {
           const horseResult = await runDailyHorseRacingScheduleSync(adminDb, {
             date: targetDateStr,
+            tracks: segmentTracks,
             dataMode: 'entries',
             forceRun: Boolean(forceRun),
             datasetId: datasetId ? String(datasetId).trim() : undefined

@@ -95,16 +95,23 @@ export default function Link4Page() {
         const q = query(
           segmentsRef,
           where('endTime', '>', twelveHoursAgo),
-          orderBy('endTime', 'asc'),
-          limit(1)
+          orderBy('endTime', 'asc')
         );
 
         const querySnapshot = await getDocs(q);
 
         if (!querySnapshot.empty) {
-          // We found an upcoming or active segment based on end time
-          const activeDoc = querySnapshot.docs[0];
-          const activeSegment = activeDoc.data();
+          // Find the active segment that is NOT horse racing (Turf has its own dedicated page)
+          const validDoc = querySnapshot.docs.find(d => {
+            const seg = d.data();
+            const allowed = Array.isArray(seg.allowedSports) ? seg.allowedSports : [];
+            const isHorse = allowed.includes('HORSE_RACING') || allowed.includes('HORSE') || (seg.name || '').toLowerCase().includes('turf');
+            return !isHorse;
+          });
+
+          if (validDoc) {
+            const activeDoc = validDoc;
+            const activeSegment = activeDoc.data();
 
           // Only show it if it has actually started
           // If we want it to be visible before it starts, we could handle 'PENDING' vs 'ACTIVE' state
@@ -124,7 +131,8 @@ export default function Link4Page() {
           if (activeSegment.endTime) setEndTime(activeSegment.endTime);
           if (activeSegment.allowedSports) setAllowedSports(activeSegment.allowedSports);
           if (activeSegment.theme) setTheme(activeSegment.theme);
-          if (activeSegment.cost !== undefined) setSegmentCost(activeSegment.cost);
+            if (activeSegment.cost !== undefined) setSegmentCost(activeSegment.cost);
+          }
         }
       } catch (error) {
         console.error('Error fetching active Link4 segment:', error);
@@ -680,7 +688,7 @@ export default function Link4Page() {
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-xl font-bold text-white flex items-center gap-2">
               <Trophy className="w-5 h-5 text-yellow-500" />
-              Your 4 Picks
+              Your {legsCount} Picks
             </h2>
             <div className="flex gap-2">
               <button
@@ -833,7 +841,13 @@ export default function Link4Page() {
                       </div>
                       <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg text-amber-500 text-sm flex items-start gap-2">
                         <span className="text-lg leading-none">⚠️</span>
-                        <span><strong>Important:</strong> Link4 is an open parlay. Games must be picked in strict chronological order, and <strong>no games from the same start time or slate are allowed</strong>. Each pick must start strictly after your previous pick's kickoff time.</span>
+                        <span>
+                          {isHorseSegment ? (
+                            <><strong>Turf Pick {legsCount}:</strong> Pick the winner race-by-race. Races must be picked in chronological order. <strong>If your horse scratches, your pick pushes!</strong></>
+                          ) : (
+                            <><strong>Important:</strong> Link4 is an open parlay. Games must be picked in strict chronological order, and <strong>no games from the same start time or slate are allowed</strong>. Each pick must start strictly after your previous pick's kickoff time.</>
+                          )}
+                        </span>
                       </div>
 
                       <div className="grid lg:grid-cols-2 gap-5">

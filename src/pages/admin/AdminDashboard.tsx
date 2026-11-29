@@ -10,6 +10,7 @@ import { AdminLeagues } from './leagues/AdminLeagues';
 
 const MatchupsAdminHub = React.lazy(() => import('./matchups/MatchupsAdminHub'));
 const Link4AdminPage = React.lazy(() => import('./link4/Link4AdminPage'));
+const TurfAdminPage = React.lazy(() => import('./turf/TurfAdminPage'));
 const CreateAchievementPage = React.lazy(() => import('./achievements/CreateAchievementPage'));
 const AwardAchievementPage = React.lazy(() => import('./achievements/AwardAchievementPage'));
 const AchievementsListPage = React.lazy(() => import('./achievements/AchievementsListPage'));
@@ -119,6 +120,7 @@ export default function AdminDashboard() {
                 <Route path="brackets/*" element={<BracketsAdminPage />} />
                 <Route path="challenges" element={<GenericTable collectionName="globalQuiz" />} />
                 <Route path="link4/*" element={<Link4AdminPage />} />
+                <Route path="turf/*" element={<TurfAdminPage />} />
                 <Route path="users" element={<UsersListPage />} />
                 <Route path="users/email-blast" element={<EmailBlastAdminPage />} />
                 <Route path="users/test-accounts" element={<TestAccountsAdminPage />} />

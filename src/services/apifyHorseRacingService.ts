@@ -173,6 +173,21 @@ export function calculateImpliedProbability(odds: any): number {
 }
 
 /**
+ * Converts an implied probability (0.01 - 0.99) to standard American moneyline odds (e.g. 0.50 -> -110, 0.333 -> +200, 0.60 -> -150).
+ */
+export function impliedProbToAmericanMoneyline(prob: number): number {
+  if (isNaN(prob) || prob <= 0) return 100;
+  if (prob >= 1) return -10000;
+  if (prob >= 0.5) {
+    // Favorite
+    return Math.round((-100 * prob) / (1 - prob));
+  } else {
+    // Underdog
+    return Math.round((100 * (1 - prob)) / prob);
+  }
+}
+
+/**
  * Helper to extract track name from various JSON shapes.
  */
 function extractTrackName(item: any): string {
@@ -630,6 +645,9 @@ export function generateBalancedHorseRacingMatchups(card: EquibaseRaceCard): any
   const hvfWinnerId = card.status === 'STATUS_FINAL' ? (horseWon ? `horse_${bestFieldHorse.programNumber || '1'}` : (fieldWon ? 'field' : null)) : null;
 
   const hvfGameId = `equibase_${card.raceId}_hvfield`;
+  const horseML = impliedProbToAmericanMoneyline(bestFieldHorse.impliedProb);
+  const fieldML = impliedProbToAmericanMoneyline(fieldProb);
+
   matchups.push({
     gameId: hvfGameId,
     title: `${card.trackName} R${card.raceNumber}: ${bestFieldHorse.horseName} vs The Field`,
@@ -642,13 +660,13 @@ export function generateBalancedHorseRacingMatchups(card: EquibaseRaceCard): any
     homeTeam: {
       id: `horse_${bestFieldHorse.programNumber || '1'}`,
       name: `${bestFieldHorse.horseName} (${bestFieldHorse.morningLineOdds || 'ML'})`,
-      image: '/logo.png',
+      image: '',
       score: horseWon ? 1 : 0
     },
     awayTeam: {
       id: 'field',
       name: 'The Field (All Other Runners)',
-      image: '/logo.png',
+      image: '',
       score: fieldWon ? 1 : 0
     },
     winnerId: hvfWinnerId,
@@ -660,6 +678,8 @@ export function generateBalancedHorseRacingMatchups(card: EquibaseRaceCard): any
       raceDate: card.raceDate,
       horseImpliedProb: Math.round(bestFieldHorse.impliedProb * 100) / 100,
       fieldImpliedProb: Math.round(fieldProb * 100) / 100,
+      mlHome: horseML,
+      mlAway: fieldML,
       runner: bestFieldHorse,
       winningHorse: card.winningHorse || null
     },
@@ -702,6 +722,9 @@ export function generateBalancedHorseRacingMatchups(card: EquibaseRaceCard): any
     const finalH2HWinnerId = card.status === 'STATUS_FINAL' ? h2hWinnerId : null;
 
     const h2hGameId = `equibase_${card.raceId}_h2h`;
+    const h1ML = impliedProbToAmericanMoneyline(horse1.impliedProb);
+    const h2ML = impliedProbToAmericanMoneyline(horse2.impliedProb);
+
     matchups.push({
       gameId: h2hGameId,
       title: `${card.trackName} R${card.raceNumber}: ${horse1.horseName} vs ${horse2.horseName}`,
@@ -714,13 +737,13 @@ export function generateBalancedHorseRacingMatchups(card: EquibaseRaceCard): any
       homeTeam: {
         id: `horse_${horse1.programNumber || '1'}`,
         name: `${horse1.horseName} (${horse1.morningLineOdds || 'ML'})`,
-        image: '/logo.png',
+        image: '',
         score: h1Score
       },
       awayTeam: {
         id: `horse_${horse2.programNumber || '2'}`,
         name: `${horse2.horseName} (${horse2.morningLineOdds || 'ML'})`,
-        image: '/logo.png',
+        image: '',
         score: h2Score
       },
       winnerId: finalH2HWinnerId,
@@ -732,6 +755,8 @@ export function generateBalancedHorseRacingMatchups(card: EquibaseRaceCard): any
         raceDate: card.raceDate,
         horse1ImpliedProb: Math.round(horse1.impliedProb * 100) / 100,
         horse2ImpliedProb: Math.round(horse2.impliedProb * 100) / 100,
+        mlHome: h1ML,
+        mlAway: h2ML,
         horse1,
         horse2,
         winningHorse: card.winningHorse || null
@@ -940,6 +965,11 @@ export async function syncEquibaseRacesToMatchups(db: any, cards: EquibaseRaceCa
     const firstHorseML = firstRunner.morningLineOdds ? ` (${firstRunner.morningLineOdds})` : '';
     const secondHorseML = secondRunner.morningLineOdds ? ` (${secondRunner.morningLineOdds})` : '';
 
+    const firstProb = calculateImpliedProbability(firstRunner.morningLineOdds);
+    const secondProb = calculateImpliedProbability(secondRunner.morningLineOdds);
+    const firstML = impliedProbToAmericanMoneyline(firstProb);
+    const secondML = impliedProbToAmericanMoneyline(secondProb);
+
     const matchupData: any = {
       gameId,
       title: `${card.trackName} R${card.raceNumber}: ${firstHorseName} vs ${secondHorseName}`,
@@ -952,13 +982,13 @@ export async function syncEquibaseRacesToMatchups(db: any, cards: EquibaseRaceCa
       homeTeam: {
         id: `program_${firstRunner.programNumber || '1'}`,
         name: `${firstHorseName}${firstHorseML}`,
-        image: '/logo.png',
+        image: '',
         score: homeScore
       },
       awayTeam: {
         id: `program_${secondRunner.programNumber || '2'}`,
         name: `${secondHorseName}${secondHorseML}`,
-        image: '/logo.png',
+        image: '',
         score: awayScore
       },
       metadata: {
@@ -969,6 +999,8 @@ export async function syncEquibaseRacesToMatchups(db: any, cards: EquibaseRaceCa
         distance: card.distance || null,
         surface: card.surface || null,
         purse: card.purse || null,
+        mlHome: firstML,
+        mlAway: secondML,
         runners: card.runners,
         winningHorse: card.winningHorse || null,
         winningProgramNumber: card.winningProgramNumber || null
@@ -1117,8 +1149,10 @@ export async function runDailyHorseRacingScheduleSync(db: any, options: ApifyRun
   error?: string;
 }> {
   const targetDate = options.date || new Date().toISOString().split('T')[0];
-  // If options.tracks is explicitly passed as an array (even empty), respect it; otherwise default to undefined (all tracks) or curated
-  const targetTracks = options.tracks !== undefined ? options.tracks : undefined;
+  // If options.tracks is explicitly passed as an array (even empty), respect it; otherwise default to curated tier-1 tracks to avoid pulling 400+ races
+  const targetTracks = options.tracks !== undefined && options.tracks !== null
+    ? options.tracks
+    : (options.trackCodes && options.trackCodes.length > 0 ? options.trackCodes : DEFAULT_CURATED_TRACKS);
   const fetchResult = await fetchEquibaseScraperData({
     date: targetDate,
     tracks: targetTracks,

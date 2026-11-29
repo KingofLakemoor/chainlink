@@ -14,6 +14,8 @@ import {
   parseMorningLineOdds,
   cleanFirestorePayload,
   calculateImpliedProbability,
+  impliedProbToAmericanMoneyline,
+  DEFAULT_CURATED_TRACKS,
   parseEquibaseItems,
   generateBalancedHorseRacingMatchups,
   fetchEquibaseScraperData,
@@ -105,6 +107,24 @@ describe('Apify Equibase US Horse Racing Scraper Service', () => {
       expect(calculateImpliedProbability('3/1')).toBeCloseTo(0.25, 2);
       expect(calculateImpliedProbability('5/2')).toBeCloseTo(0.2857, 2);
       expect(calculateImpliedProbability('1/2')).toBeCloseTo(0.667, 2);
+    });
+
+    it('converts implied probability to standard American moneyline odds', () => {
+      expect(impliedProbToAmericanMoneyline(0.50)).toBe(-100);
+      expect(impliedProbToAmericanMoneyline(0.333)).toBe(200);
+      expect(impliedProbToAmericanMoneyline(0.25)).toBe(300);
+      expect(impliedProbToAmericanMoneyline(0.667)).toBe(-200);
+    });
+  });
+
+  describe('DEFAULT_CURATED_TRACKS', () => {
+    it('contains curated tier-1 tracks and excludes minor tracks', () => {
+      expect(DEFAULT_CURATED_TRACKS).toContain('AQU');
+      expect(DEFAULT_CURATED_TRACKS).toContain('CD');
+      expect(DEFAULT_CURATED_TRACKS).toContain('DMR');
+      expect(DEFAULT_CURATED_TRACKS).toContain('GP');
+      expect(DEFAULT_CURATED_TRACKS).toContain('SA');
+      expect(DEFAULT_CURATED_TRACKS.length).toBe(12);
     });
   });
 

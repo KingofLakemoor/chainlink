@@ -5,6 +5,7 @@ import {
   ChevronDown, ChevronRight, FileText, Diamond, Target, Bell,
   Link2, X, Settings, GitMerge, Flag, BookOpen, Megaphone
 } from 'lucide-react';
+import { GiHorseHead } from 'react-icons/gi';
 
 const ADMIN_MENU_SECTIONS = [
   {
@@ -25,6 +26,7 @@ const ADMIN_MENU_SECTIONS = [
       { id: 'gridiron-3x3', label: 'Gridiron 3x3', icon: Trophy, path: '/admin/gridiron-3x3' },
       { id: 'brackets', label: 'Brackets', icon: GitMerge, path: '/admin/brackets' },
       { id: 'link4', label: 'Link4', icon: Target, path: '/admin/link4' },
+      { id: 'turf', label: 'Turf', icon: GiHorseHead, path: '/admin/turf' },
       { id: 'challenges', label: 'Challenges', icon: Target, path: '/admin/challenges' },
     ]
   },

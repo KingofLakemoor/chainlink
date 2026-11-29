@@ -79,6 +79,29 @@ export const MatchupCard = React.memo(function MatchupCard({
   const isHorseLeague = ['HORSE_RACING', 'EQUIBASE', 'HORSE'].includes(m.league);
   const isIndividualOrHorse = isHorseLeague || ['ATP', 'WTA', 'PGA', 'GOLF', 'PUTTING', 'SCRIPTLESS', 'DARTS'].includes(m.league);
 
+  const formatTeamOdds = (team: any, mlValue: any) => {
+    if (isHorseLeague) {
+      // If team name contains (e.g. "3/1" or "5/2"), extract morning line
+      const mlMatch = (team?.name || '').match(/\(([^)]+)\)$/);
+      if (mlMatch && mlMatch[1] && mlMatch[1] !== 'ML') {
+        return mlMatch[1];
+      }
+    }
+    if (mlValue === undefined || mlValue === null || isNaN(mlValue)) return '0';
+    return mlValue > 0 ? `+${mlValue}` : String(mlValue);
+  };
+
+  const cleanDisplayName = (team: any, fallbackName: string) => {
+    if (!team) return fallbackName;
+    if (isHorseLeague) {
+      // Strip off trailing country code like (KY), (FL), (CA) or trailing (3/1) to prevent cutoff
+      let clean = (team.name || fallbackName);
+      clean = clean.replace(/\s*\([A-Z]{2,3}\)\s*/gi, ' ').replace(/\s*\([^)]+\)\s*$/g, '').trim();
+      return clean || fallbackName;
+    }
+    return fallbackName;
+  };
+
   const getTeamFallbackIcon = (team: any) => {
     if (!team) return <Link2 className="w-10 h-10 text-zinc-600" />;
 
@@ -259,14 +282,20 @@ export const MatchupCard = React.memo(function MatchupCard({
       ) : (
         <div className="flex items-center justify-between">
            <div className="flex flex-col items-center gap-2 sm:gap-3 w-[100px] sm:w-[140px]">
-             <span className="text-xs sm:text-sm font-semibold text-zinc-200 truncate w-full text-center px-1">{isOverUnderMatchup ? (propTargetLine !== null ? `OVER ${propTargetLine}` : 'OVER') : getTeamShortName(m, false)}</span>
+             <span className="text-xs sm:text-sm font-semibold text-zinc-200 truncate w-full text-center px-1" title={m.awayTeam?.name || ''}>
+               {isOverUnderMatchup ? (propTargetLine !== null ? `OVER ${propTargetLine}` : 'OVER') : cleanDisplayName(m.awayTeam, getTeamShortName(m, false))}
+             </span>
              <div className="relative">
                <button
                  disabled={isPickDisabled && !isQueueState}
                  onClick={() => (!isPickDisabled || isQueueState) && onMakePick(m, (m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? { id: 'OVER', name: 'OVER', image: '/images/over.png' } : m.awayTeam)}
                  className={cn("w-20 h-20 sm:w-28 sm:h-28 rounded-xl border flex items-center justify-center p-1.5 bg-[#1a1a1a] transition-all", pickData?.pick?.id === ((m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'OVER' : m.awayTeam.id) ? 'border-[#22c55e] shadow-[0_0_15px_rgba(34,197,94,0.2)]' : (!isPickDisabled ? 'border-[#3f3f46] hover:border-[#22c55e] cursor-pointer' : (isQueueState ? 'border-[#3f3f46] opacity-80 cursor-pointer' : 'border-[#3f3f46] cursor-default opacity-50')))}
                >
-                  <FirebaseImage fallback={(m.league === 'SCRIPTLESS' || (m.awayTeam.image && m.awayTeam.image.startsWith('/contestants/'))) ? '/images/scriptless.png' : undefined} fallbackIcon={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? undefined : getTeamFallbackIcon(m.awayTeam)} src={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? '/images/over.png' : (m.awayTeam.image)} className="w-full h-full object-contain drop-shadow-md flex items-center justify-center" alt={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'OVER' : m.awayTeam.name} />
+                  {isHorseLeague ? (
+                    getTeamFallbackIcon(m.awayTeam)
+                  ) : (
+                    <FirebaseImage fallback={(m.league === 'SCRIPTLESS' || (m.awayTeam.image && m.awayTeam.image.startsWith('/contestants/'))) ? '/images/scriptless.png' : undefined} fallbackIcon={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? undefined : getTeamFallbackIcon(m.awayTeam)} src={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? '/images/over.png' : (m.awayTeam.image)} className="w-full h-full object-contain drop-shadow-md flex items-center justify-center" alt={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'OVER' : m.awayTeam.name} />
+                  )}
                </button>
                {pickData?.pick?.id === ((m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'OVER' : m.awayTeam.id) && (
                  <div className="absolute -top-3 -right-3 w-6 h-6 rounded-full bg-[#22c55e] flex items-center justify-center shadow-lg z-10">
@@ -283,9 +312,9 @@ export const MatchupCard = React.memo(function MatchupCard({
                    {m.metadata.spread > 0 ? `-${m.metadata.spread}` : `+${Math.abs(m.metadata.spread)}`}
                  </div>
                )}
-               {isLink4 && m.type !== "SPREAD" && m.metadata?.mlAway !== undefined && m.metadata?.mlAway !== null && (
-                 <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-[#1f1f22] text-zinc-300 text-[11px] font-bold px-2 py-0.5 rounded-md border border-[#3f3f46] shadow-sm">
-                   {isNaN(m.metadata.mlAway) ? 0 : (m.metadata.mlAway > 0 ? `+${m.metadata.mlAway}` : String(m.metadata.mlAway))}
+               {(isLink4 || isHorseLeague) && m.type !== "SPREAD" && (m.metadata?.mlAway !== undefined || isHorseLeague) && (
+                 <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-[#1f1f22] text-zinc-300 text-[11px] font-bold px-2 py-0.5 rounded-md border border-[#3f3f46] shadow-sm whitespace-nowrap">
+                   {formatTeamOdds(m.awayTeam, m.metadata?.mlAway)}
                  </div>
                )}
                {m.type === 'SOCCER_SCORE' && !isLink4 && (() => {
@@ -428,14 +457,20 @@ export const MatchupCard = React.memo(function MatchupCard({
            </div>
 
            <div className="flex flex-col items-center gap-2 sm:gap-3 w-[100px] sm:w-[140px]">
-             <span className="text-xs sm:text-sm font-semibold text-zinc-200 truncate w-full text-center px-1">{isOverUnderMatchup ? (propTargetLine !== null ? `UNDER ${propTargetLine}` : 'UNDER') : `${isIndividualOrHorse ? '' : '@'}${getTeamShortName(m, true)}`}</span>
+             <span className="text-xs sm:text-sm font-semibold text-zinc-200 truncate w-full text-center px-1" title={m.homeTeam?.name || ''}>
+               {isOverUnderMatchup ? (propTargetLine !== null ? `UNDER ${propTargetLine}` : 'UNDER') : `${isIndividualOrHorse ? '' : '@'}${cleanDisplayName(m.homeTeam, getTeamShortName(m, true))}`}
+             </span>
              <div className="relative">
                <button
                  disabled={isPickDisabled && !isQueueState}
                  onClick={() => (!isPickDisabled || isQueueState) && onMakePick(m, (m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? { id: 'UNDER', name: 'UNDER', image: '/images/under.png' } : m.homeTeam)}
                  className={cn("w-20 h-20 sm:w-28 sm:h-28 rounded-xl border flex items-center justify-center p-1.5 bg-[#1a1a1a] transition-all", pickData?.pick?.id === ((m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'UNDER' : m.homeTeam.id) ? 'border-[#22c55e] shadow-[0_0_15px_rgba(34,197,94,0.2)]' : (!isPickDisabled ? 'border-[#3f3f46] hover:border-[#22c55e] cursor-pointer' : (isQueueState ? 'border-[#3f3f46] opacity-80 cursor-pointer' : 'border-[#3f3f46] cursor-default opacity-50')))}
                >
-                  <FirebaseImage fallback={(m.league === 'SCRIPTLESS' || (m.homeTeam.image && m.homeTeam.image.startsWith('/contestants/'))) ? '/images/scriptless.png' : undefined} fallbackIcon={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? undefined : getTeamFallbackIcon(m.homeTeam)} src={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? '/images/under.png' : (m.homeTeam.image)} className="w-full h-full object-contain drop-shadow-md flex items-center justify-center" alt={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'UNDER' : m.homeTeam.name} />
+                  {isHorseLeague ? (
+                    getTeamFallbackIcon(m.homeTeam)
+                  ) : (
+                    <FirebaseImage fallback={(m.league === 'SCRIPTLESS' || (m.homeTeam.image && m.homeTeam.image.startsWith('/contestants/'))) ? '/images/scriptless.png' : undefined} fallbackIcon={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? undefined : getTeamFallbackIcon(m.homeTeam)} src={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? '/images/under.png' : (m.homeTeam.image)} className="w-full h-full object-contain drop-shadow-md flex items-center justify-center" alt={(m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'UNDER' : m.homeTeam.name} />
+                  )}
                </button>
                {pickData?.pick?.id === ((m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER') ? 'UNDER' : m.homeTeam.id) && (
                  <div className="absolute -top-3 -right-3 w-6 h-6 rounded-full bg-[#22c55e] flex items-center justify-center shadow-lg z-10">
@@ -452,9 +487,9 @@ export const MatchupCard = React.memo(function MatchupCard({
                    {m.metadata.spread > 0 ? `+${m.metadata.spread}` : `-${Math.abs(m.metadata.spread)}`}
                  </div>
                )}
-               {isLink4 && m.type !== "SPREAD" && m.metadata?.mlHome !== undefined && m.metadata?.mlHome !== null && (
-                 <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-[#1f1f22] text-zinc-300 text-[11px] font-bold px-2 py-0.5 rounded-md border border-[#3f3f46] shadow-sm">
-                   {isNaN(m.metadata.mlHome) ? 0 : (m.metadata.mlHome > 0 ? `+${m.metadata.mlHome}` : String(m.metadata.mlHome))}
+               {(isLink4 || isHorseLeague) && m.type !== "SPREAD" && (m.metadata?.mlHome !== undefined || isHorseLeague) && (
+                 <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-[#1f1f22] text-zinc-300 text-[11px] font-bold px-2 py-0.5 rounded-md border border-[#3f3f46] shadow-sm whitespace-nowrap">
+                   {formatTeamOdds(m.homeTeam, m.metadata?.mlHome)}
                  </div>
                )}
                {m.type === 'SOCCER_SCORE' && !isLink4 && (() => {

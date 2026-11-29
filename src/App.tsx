@@ -35,7 +35,9 @@ const Sidebar = React.memo(function Sidebar({ open, setOpen }: { open: boolean, 
 
   const [hasActivePickEm, setHasActivePickEm] = useState(false);
   const [hasActiveLink4, setHasActiveLink4] = useState(false);
-  const [link4NavMeta, setLink4NavMeta] = useState<{ label: string; isHorse: boolean }>({ label: 'Link4', isHorse: false });
+  const [link4Label, setLink4Label] = useState('Link4');
+  const [hasActiveTurf, setHasActiveTurf] = useState(false);
+  const [turfLabel, setTurfLabel] = useState('Turf Pick 5');
   const [hasActiveBrackets, setHasActiveBrackets] = useState(false);
 
   useEffect(() => {
@@ -65,11 +67,13 @@ const Sidebar = React.memo(function Sidebar({ open, setOpen }: { open: boolean, 
   useEffect(() => {
     if (!user) return;
     
-    const cacheKeyLink4 = 'sidebar_active_link4_meta';
-    const cachedMeta = getCached<{ active: boolean; label: string; isHorse: boolean }>(cacheKeyLink4, 10 * 60 * 1000);
+    const cacheKeySegments = 'sidebar_active_segments_meta_v2';
+    const cachedMeta = getCached<{ hasLink4: boolean; link4Label: string; hasTurf: boolean; turfLabel: string }>(cacheKeySegments, 10 * 60 * 1000);
     if (cachedMeta !== null) {
-       setHasActiveLink4(cachedMeta.active);
-       setLink4NavMeta({ label: cachedMeta.label, isHorse: cachedMeta.isHorse });
+       setHasActiveLink4(cachedMeta.hasLink4);
+       setLink4Label(cachedMeta.link4Label);
+       setHasActiveTurf(cachedMeta.hasTurf);
+       setTurfLabel(cachedMeta.turfLabel);
        return;
     }
 
@@ -77,30 +81,32 @@ const Sidebar = React.memo(function Sidebar({ open, setOpen }: { open: boolean, 
     const twelveHoursAgo = new Date(now.getTime() - 12 * 60 * 60 * 1000).toISOString();
     const q = query(collection(db, 'link4Segments'), where('endTime', '>', twelveHoursAgo));
     
-    // Use getDocs instead of a global websocket listener to save resources
     getDocs(q).then((snap) => {
-        let active = false;
-        let segLabel = 'Link4';
-        let isHorse = false;
+        let activeLink4 = false;
+        let l4Label = 'Link4';
+        let activeTurf = false;
+        let tLabel = 'Turf Pick 5';
 
         snap.forEach(doc => {
             const seg = doc.data();
             if (seg.startTime && new Date(seg.startTime) <= new Date()) {
-                active = true;
                 const allowed = Array.isArray(seg.allowedSports) ? seg.allowedSports : [];
                 const legs = seg.legsCount || 4;
-                const hasHorse = allowed.includes('HORSE_RACING') || allowed.includes('HORSE') || (seg.name || '').toLowerCase().includes('turf');
-                if (hasHorse) {
-                  isHorse = true;
-                  segLabel = `Turf ${legs}`;
-                } else if (legs !== 4) {
-                  segLabel = `Link${legs}`;
+                const isHorse = allowed.includes('HORSE_RACING') || allowed.includes('HORSE') || (seg.name || '').toLowerCase().includes('turf');
+                if (isHorse) {
+                  activeTurf = true;
+                  tLabel = `Turf Pick ${legs >= 5 ? legs : 5}`;
+                } else {
+                  activeLink4 = true;
+                  l4Label = legs !== 4 ? `Link${legs}` : 'Link4';
                 }
             }
         });
-        setHasActiveLink4(active);
-        setLink4NavMeta({ label: segLabel, isHorse });
-        setCached(cacheKeyLink4, { active, label: segLabel, isHorse });
+        setHasActiveLink4(activeLink4);
+        setLink4Label(l4Label);
+        setHasActiveTurf(activeTurf);
+        setTurfLabel(tLabel);
+        setCached(cacheKeySegments, { hasLink4: activeLink4, link4Label: l4Label, hasTurf: activeTurf, turfLabel: tLabel });
     }).catch(() => {});
   }, [user]);
 
@@ -182,9 +188,18 @@ const Sidebar = React.memo(function Sidebar({ open, setOpen }: { open: boolean, 
         <NavItem icon={ShoppingCart} label="Link Shop" path="/shop" />
         {hasActiveLink4 && (
           <NavItem
-            icon={link4NavMeta.isHorse ? GiHorseHead : Grid}
-            label={link4NavMeta.label}
+            icon={Grid}
+            label={link4Label}
             path="/link4"
+            showBadge={false}
+            isShimmer={true}
+          />
+        )}
+        {hasActiveTurf && (
+          <NavItem
+            icon={GiHorseHead}
+            label={turfLabel}
+            path="/turf"
             showBadge={false}
             isShimmer={true}
           />
@@ -644,6 +659,7 @@ const ShopPage = React.lazy(() => import('./pages/shop/ShopPage'));
 const MyPicksPage = React.lazy(() => import('./pages/mypicks/MyPicksPage'));
 const BracketsPage = React.lazy(() => import('./pages/brackets/BracketsPage').then(module => ({ default: module.BracketsPage })));
 const Link4Page = React.lazy(() => import('./pages/link4/Link4Page'));
+const TurfPage = React.lazy(() => import('./pages/turf/TurfPage'));
 const PickEmPage = React.lazy(() => import('./pages/pickem/PickEmPage'));
 const PickEmLandingPage = React.lazy(() => import('./pages/pickem/PickEmLandingPage'));
 const Gridiron3x3Page = React.lazy(() => import('./pages/gridiron/Gridiron3x3Page'));
@@ -690,6 +706,7 @@ export default function App() {
           <Route path="/brackets" element={<MainLayout><BracketsPage /></MainLayout>} />
           <Route path="/brackets/:bracketId" element={<MainLayout><BracketsPage /></MainLayout>} />
           <Route path="/link4" element={<PrivateRoute><MainLayout><Link4Page /></MainLayout></PrivateRoute>} />
+          <Route path="/turf" element={<PrivateRoute><MainLayout><TurfPage /></MainLayout></PrivateRoute>} />
           <Route path="/mypicks" element={<PrivateRoute><MainLayout><MyPicksPage /></MainLayout></PrivateRoute>} />
           <Route path="/advanced-metrics" element={<PrivateRoute><MainLayout><AdvancedMetricsPage /></MainLayout></PrivateRoute>} />
           <Route path="/leaderboards" element={<PrivateRoute><MainLayout><LeaderboardsPage /></MainLayout></PrivateRoute>} />

@@ -1,7 +1,6 @@
 import { FirebaseImage } from '../../components/ui/FirebaseImage';
 import React, { useState, useEffect } from 'react';
 import { Grid, Clock, Trophy, Lock, X } from 'lucide-react';
-import { GiHorseHead } from 'react-icons/gi';
 import { collection, query, where, getDocs, orderBy, limit, doc, setDoc } from 'firebase/firestore';
 import { db, auth } from '../../lib/firebase';
 import { MatchupCard } from '../../components/ui/MatchupCard';
@@ -595,11 +594,8 @@ export default function Link4Page() {
     );
   }
 
-  const isHorseSegment = allowedSports.includes('HORSE_RACING') || allowedSports.includes('HORSE') || segmentName.toLowerCase().includes('turf');
-  const gameTitle = isHorseSegment ? `Turf ${legsCount}` : (legsCount === 4 ? 'Link4' : `Link${legsCount}`);
-  const gameDescription = isHorseSegment
-    ? `Pick the winner across ${legsCount} featured races! Turf ${legsCount} is an open racing challenge. Submit your contenders race by race. If a horse scratches, your leg pushes! Entry: ${segmentCost} links.`
-    : `Connect ${legsCount} to win! ${gameTitle} is an open parlay where you select ${legsCount} picks over time to win a share of the prize pot. No games from the same start time or slate are allowed. Submit your picks one by one as games become available! Entry: ${segmentCost} links.`;
+  const gameTitle = legsCount === 4 ? 'Link4' : `Link${legsCount}`;
+  const gameDescription = `Connect ${legsCount} to win! ${gameTitle} is an open parlay where you select ${legsCount} picks over time to win a share of the prize pot. No games from the same start time or slate are allowed. Submit your picks one by one as games become available! Entry: ${segmentCost} links.`;
 
   return (
     <div className="flex-1 p-6 md:p-8 w-full pt-20 md:pt-8 overflow-hidden">
@@ -608,8 +604,6 @@ export default function Link4Page() {
           <h1 className="text-3xl md:text-4xl font-display font-black text-white mb-2 uppercase tracking-tight flex items-center gap-3">
             {theme.logoUrl ? (
               <FirebaseImage src={theme.logoUrl} alt={`${gameTitle} Logo`} className="w-10 h-10 object-contain" loading="lazy" />
-            ) : isHorseSegment ? (
-              <GiHorseHead className="w-8 h-8 text-amber-400" />
             ) : (
               <Grid className="w-8 h-8" style={{ color: theme.primaryColor || '#22c55e' }} />
             )}
@@ -842,11 +836,7 @@ export default function Link4Page() {
                       <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg text-amber-500 text-sm flex items-start gap-2">
                         <span className="text-lg leading-none">⚠️</span>
                         <span>
-                          {isHorseSegment ? (
-                            <><strong>Turf Pick {legsCount}:</strong> Pick the winner race-by-race. Races must be picked in chronological order. <strong>If your horse scratches, your pick pushes!</strong></>
-                          ) : (
-                            <><strong>Important:</strong> Link4 is an open parlay. Games must be picked in strict chronological order, and <strong>no games from the same start time or slate are allowed</strong>. Each pick must start strictly after your previous pick's kickoff time.</>
-                          )}
+                          <strong>Important:</strong> Link4 is an open parlay. Games must be picked in strict chronological order, and <strong>no games from the same start time or slate are allowed</strong>. Each pick must start strictly after your previous pick's kickoff time.
                         </span>
                       </div>
 

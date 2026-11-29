@@ -3,7 +3,6 @@ import { collection, doc, getDoc, getDocs, query, where } from "firebase/firesto
 import { db, auth } from '../../../lib/firebase';
 import { Button } from '../../../components/ui/button';
 import { Loader2, ArrowLeft, RefreshCw, Trash2, Plus, Check } from 'lucide-react';
-import { GiHorseHead } from 'react-icons/gi';
 
 export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: string, onBack: () => void }) {
   const [segment, setSegment] = useState<any>(null);
@@ -240,9 +239,7 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
 
       await fetchMatchups();
       if (data.count === 0 && data.warning) {
-        alert(`Synced 0 matchups.\n\nNotice: ${data.warning}\n\nTip: You can click "Run Live Scraper" or ingest cards in Admin > Odds & Scraper.`);
-      } else if (data.count === 0 && isHorseSegment) {
-        alert('Synced 0 horse races for this segment date.\n\nTip: If you haven\'t run today\'s scraper yet, use the "Run Live Scraper" option or ingest cards in Admin > Odds & Scraper.');
+        alert(`Synced 0 matchups.\n\nNotice: ${data.warning}`);
       } else {
         alert(`Synced ${data.count ?? 0} matchups successfully for Link4!`);
       }
@@ -298,9 +295,6 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
     );
   }
 
-  const isHorseSegment = segment?.allowedSports?.includes('HORSE_RACING') || 
-    (segment?.name || '').toLowerCase().includes('turf');
-
   return (
     <div className="flex flex-col h-full overflow-y-auto p-4 md:p-8">
       <div className="flex items-center gap-4 mb-6">
@@ -308,15 +302,9 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
           <ArrowLeft className="w-4 h-4" /> Back
         </Button>
         <div className="flex items-center gap-2">
-          {isHorseSegment && <GiHorseHead className="w-6 h-6 text-amber-400" />}
           <h3 className="text-2xl text-zinc-100 font-bold">
             {segment.name} Matchups
           </h3>
-          {isHorseSegment && (
-            <span className="px-2 py-0.5 rounded text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-              Turf Pick {segment.legsCount || 5}
-            </span>
-          )}
         </div>
       </div>
 
@@ -326,47 +314,17 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
           <div className="flex items-center gap-2">
             <Button onClick={handleOpenPool} variant="outline" size="sm" className="gap-2 border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200">
                <Plus className="w-4 h-4 text-green-400" />
-               {showPool ? 'Hide Available Pool' : isHorseSegment ? 'Slot Available Races' : 'Slot Available Games'}
+               {showPool ? 'Hide Available Pool' : 'Slot Available Games'}
             </Button>
-            {isHorseSegment ? (
-              <>
-                <Button
-                  onClick={() => handleSyncMatchups(false)}
-                  size="sm"
-                  variant="outline"
-                  className="gap-2 border-amber-600/50 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300"
-                  disabled={matchupsLoading}
-                  title="Check existing database & Apify last run for today's races without triggering a new paid run"
-                >
-                  <GiHorseHead className={`w-4 h-4 ${matchupsLoading ? 'animate-bounce' : ''}`} />
-                  {matchupsLoading ? 'Syncing...' : 'Sync Races (Cached)'}
-                </Button>
-                <Button
-                  onClick={() => {
-                    if (confirm(`Run live Equibase scraper for segment date ${segment?.startTime ? new Date(segment.startTime).toISOString().slice(0, 10) : 'today'}? (Est. cost ~$0.27)`)) {
-                      handleSyncMatchups(true);
-                    }
-                  }}
-                  size="sm"
-                  className="gap-2 bg-amber-600 hover:bg-amber-500 text-white font-semibold"
-                  disabled={matchupsLoading}
-                  title="Trigger live Equibase actor run on Apify to scrape fresh entries & morning line odds"
-                >
-                  <RefreshCw className={`w-4 h-4 ${matchupsLoading ? 'animate-spin' : ''}`} />
-                  {matchupsLoading ? 'Running...' : 'Run Live Scraper ($0.27)'}
-                </Button>
-              </>
-            ) : (
-              <Button
-                onClick={() => handleSyncMatchups(false)}
-                size="sm"
-                className="gap-2"
-                disabled={matchupsLoading}
-              >
-                <RefreshCw className={`w-4 h-4 ${matchupsLoading ? 'animate-spin' : ''}`} />
-                {matchupsLoading ? 'Syncing...' : 'Sync Matchups (ESPN)'}
-              </Button>
-            )}
+            <Button
+              onClick={() => handleSyncMatchups(false)}
+              size="sm"
+              className="gap-2"
+              disabled={matchupsLoading}
+            >
+              <RefreshCw className={`w-4 h-4 ${matchupsLoading ? 'animate-spin' : ''}`} />
+              {matchupsLoading ? 'Syncing...' : 'Sync Matchups (ESPN)'}
+            </Button>
           </div>
         </div>
 
@@ -376,12 +334,10 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
             <div className="flex justify-between items-center">
               <div>
                 <h4 className="font-bold text-white text-md">
-                  {isHorseSegment ? 'Slot Races from Main Database' : 'Slot Games from Main Matchups Pool'}
+                  Slot Games from Main Matchups Pool
                 </h4>
                 <p className="text-xs text-zinc-400">
-                  {isHorseSegment
-                    ? 'Select Equibase track race cards to include in this Turf segment.'
-                    : 'Select scheduled games from main database to include in this Link4 segment.'}
+                  Select scheduled games from main database to include in this Link4 segment.
                 </p>
               </div>
               {selectedPoolIds.length > 0 && (
@@ -398,19 +354,14 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
               </div>
             ) : poolMatchups.length === 0 ? (
               <div className="p-6 text-center text-zinc-500 text-sm">
-                {isHorseSegment
-                  ? 'No un-slotted horse races found in database. Click "Sync Races (Equibase)" to ingest today\'s cards.'
-                  : 'No un-slotted matchups found in database for segment sports.'}
+                No un-slotted matchups found in database for segment sports.
               </div>
             ) : (
               <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                 {poolMatchups.map(m => {
                   const gameIdStr = String(m.gameId || m.id);
                   const isSelected = selectedPoolIds.includes(gameIdStr);
-                  const isHorse = m.league === 'HORSE_RACING';
-                  const titleDisplay = isHorse && m.metadata?.trackName
-                    ? `${m.metadata.trackName} R${m.metadata.raceNumber || '1'}: ${m.homeTeam?.name || 'Horse 1'} vs ${m.awayTeam?.name || 'Horse 2'}`
-                    : (m.title || `${m.awayTeam?.name || 'Away'} @ ${m.homeTeam?.name || 'Home'}`);
+                  const titleDisplay = m.title || `${m.awayTeam?.name || 'Away'} @ ${m.homeTeam?.name || 'Home'}`;
 
                   return (
                     <div
@@ -454,9 +405,7 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
           <div className="p-12 text-center text-zinc-500 font-medium">Loading matchups...</div>
         ) : matchups.length === 0 ? (
           <div className="p-12 text-center text-zinc-500 font-medium">
-            {isHorseSegment
-              ? 'No race matchups found for this segment yet. Use "Sync Races (Equibase)" or "Slot Available Races".'
-              : 'No matchups found for this segment.'}
+            No matchups found for this segment.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -465,9 +414,9 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
                 <tr>
                   <th className="px-4 py-3 font-medium rounded-tl-lg">Start Time</th>
                   <th className="px-4 py-3 font-medium">League</th>
-                  <th className="px-4 py-3 font-medium">{isHorseSegment ? 'Race / Runners' : 'Matchup'}</th>
-                  <th className="px-4 py-3 font-medium">{isHorseSegment ? 'Runner 1 ML' : 'Away ML'}</th>
-                  <th className="px-4 py-3 font-medium">{isHorseSegment ? 'Runner 2 ML' : 'Home ML'}</th>
+                  <th className="px-4 py-3 font-medium">Matchup</th>
+                  <th className="px-4 py-3 font-medium">Away ML</th>
+                  <th className="px-4 py-3 font-medium">Home ML</th>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="px-4 py-3 font-medium rounded-tr-lg">Actions</th>
                 </tr>
@@ -479,10 +428,7 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
                   return timeA - timeB;
                 }).map(m => {
                   const validTime = typeof m.startTime === 'number' ? m.startTime : (m.startTime ? new Date(m.startTime).getTime() : 0);
-                  const isHorse = m.league === 'HORSE_RACING';
-                  const titleDisplay = isHorse && m.metadata?.trackName
-                    ? `${m.metadata.trackName} R${m.metadata.raceNumber || '1'}: ${m.homeTeam?.name || 'Runner 1'} vs ${m.awayTeam?.name || 'Runner 2'}`
-                    : (m.title || `${m.awayTeam?.name || 'Away'} @ ${m.homeTeam?.name || 'Home'}`);
+                  const titleDisplay = m.title || `${m.awayTeam?.name || 'Away'} @ ${m.homeTeam?.name || 'Home'}`;
 
                   return (
                   <tr key={m.id} className="hover:bg-zinc-800/30 transition-colors">
@@ -490,18 +436,11 @@ export default function Link4SegmentDetail({ segmentId, onBack }: { segmentId: s
                       {validTime ? new Date(validTime).toLocaleString() : '-'}
                     </td>
                     <td className="px-4 py-3 font-medium">
-                      {isHorse ? (
-                        <span className="inline-flex items-center gap-1 text-amber-400 font-semibold text-xs">
-                          <GiHorseHead className="w-3.5 h-3.5" /> TURF
-                        </span>
-                      ) : m.league}
+                      {m.league}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-col">
                         <span className="font-bold text-white">{titleDisplay}</span>
-                        {isHorse && m.metadata?.distance && (
-                          <span className="text-xs text-zinc-500">{m.metadata.surface || 'Dirt'} • {m.metadata.distance}</span>
-                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3">

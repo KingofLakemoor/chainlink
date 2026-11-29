@@ -1,5 +1,4 @@
 import { Save, Loader2, Calendar, Plus, Edit2, Trash2, Clock, PlayCircle, Link as LinkIcon, Palette, Image as ImageIcon, RefreshCw, Coins } from 'lucide-react';
-import { GiHorseHead } from 'react-icons/gi';
 import React, { useState, useEffect } from 'react';
 import { collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, writeBatch, where , limit } from "firebase/firestore";
 import { db, auth } from '../../../lib/firebase';
@@ -24,13 +23,10 @@ interface Link4Segment {
   updatedAt: number;
   payoutComplete?: boolean;
   cost: number;
-  legsCount?: number; // 4 for standard Link4, 5 for Pick 5, 6 for Pick 6
+  legsCount?: number; // 4 for standard Link4
 }
 
-const SPORTS = [
-  ...SUPPORTED_LEAGUES.map(league => ({ id: league, label: league })),
-  { id: 'HORSE_RACING', label: 'HORSE_RACING (Turf / Equibase)' }
-];
+const SPORTS = SUPPORTED_LEAGUES.map(league => ({ id: league, label: league }));
 
 export default function Link4AdminPage() {
   const [segments, setSegments] = useState<Link4Segment[]>([]);
@@ -68,7 +64,13 @@ export default function Link4AdminPage() {
       const segmentsRef = collection(db, 'link4Segments');
       const q = query(segmentsRef, orderBy('startTime', 'desc'));
       const snap = await getDocs(q);
-      const data = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Link4Segment));
+      const data = snap.docs
+        .map(doc => ({ id: doc.id, ...doc.data() } as Link4Segment))
+        .filter(seg => {
+          const allowed = Array.isArray(seg.allowedSports) ? seg.allowedSports : [];
+          const isHorse = allowed.includes('HORSE_RACING') || allowed.includes('HORSE') || (seg.name || '').toLowerCase().includes('turf');
+          return !isHorse;
+        });
       setSegments(data);
     } catch (error) {
       console.error('Error fetching Link4 segments:', error);
@@ -344,55 +346,7 @@ export default function Link4AdminPage() {
                   <span>Quick Setup Presets</span>
                   <span className="text-[10px] text-zinc-500 font-normal">Click to auto-fill</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const now = new Date();
-                      const todayFormatted = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                      setName(`Turf Pick 5 - ${todayFormatted}`);
-                      setLegsCount(5);
-                      setCost(10);
-                      setAllowedSports(['HORSE_RACING']);
-                      setPrimaryColor('#f59e0b');
-                      
-                      // Auto-fill startTime to today 12:00 PM and endTime to today 23:59
-                      const yyyy = now.getFullYear();
-                      const mm = String(now.getMonth() + 1).padStart(2, '0');
-                      const dd = String(now.getDate()).padStart(2, '0');
-                      setStartTime(`${yyyy}-${mm}-${dd}T12:00`);
-                      setEndTime(`${yyyy}-${mm}-${dd}T23:59`);
-                    }}
-                    className="p-2 text-xs font-medium rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 hover:border-amber-500/60 transition-colors flex flex-col items-center gap-1 text-center"
-                  >
-                    <GiHorseHead className="w-4 h-4 text-amber-400" />
-                    <span>Turf Pick 5</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const now = new Date();
-                      const todayFormatted = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                      setName(`Turf Pick 6 - ${todayFormatted}`);
-                      setLegsCount(6);
-                      setCost(10);
-                      setAllowedSports(['HORSE_RACING']);
-                      setPrimaryColor('#f59e0b');
-
-                      // Auto-fill startTime to today 12:00 PM and endTime to today 23:59
-                      const yyyy = now.getFullYear();
-                      const mm = String(now.getMonth() + 1).padStart(2, '0');
-                      const dd = String(now.getDate()).padStart(2, '0');
-                      setStartTime(`${yyyy}-${mm}-${dd}T12:00`);
-                      setEndTime(`${yyyy}-${mm}-${dd}T23:59`);
-                    }}
-                    className="p-2 text-xs font-medium rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 hover:border-amber-500/60 transition-colors flex flex-col items-center gap-1 text-center"
-                  >
-                    <GiHorseHead className="w-4 h-4 text-amber-400" />
-                    <span>Turf Pick 6</span>
-                  </button>
-
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -414,7 +368,30 @@ export default function Link4AdminPage() {
                     className="p-2 text-xs font-medium rounded-lg border border-green-500/30 bg-green-500/10 text-green-300 hover:bg-green-500/20 hover:border-green-500/60 transition-colors flex flex-col items-center gap-1 text-center"
                   >
                     <LinkIcon className="w-4 h-4 text-green-400" />
-                    <span>Standard Link4</span>
+                    <span>Standard Link4 (4 Legs)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      const todayFormatted = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                      setName(`Link4 NFL Parlay - ${todayFormatted}`);
+                      setLegsCount(4);
+                      setCost(10);
+                      setAllowedSports(['NFL']);
+                      setPrimaryColor('#22c55e');
+
+                      const yyyy = now.getFullYear();
+                      const mm = String(now.getMonth() + 1).padStart(2, '0');
+                      const dd = String(now.getDate()).padStart(2, '0');
+                      setStartTime(`${yyyy}-${mm}-${dd}T12:00`);
+                      setEndTime(`${yyyy}-${mm}-${dd}T23:59`);
+                    }}
+                    className="p-2 text-xs font-medium rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20 hover:border-blue-500/60 transition-colors flex flex-col items-center gap-1 text-center"
+                  >
+                    <LinkIcon className="w-4 h-4 text-blue-400" />
+                    <span>NFL Only Link4</span>
                   </button>
                 </div>
               </div>
@@ -425,7 +402,7 @@ export default function Link4AdminPage() {
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. NFL Week 12 Link4 or Turf Pick 5"
+                  placeholder="e.g. NFL Week 12 Link4"
                   className="w-full bg-[#27272a] border border-zinc-700 rounded-lg p-3 text-white focus:outline-none focus:border-green-500"
                 />
               </div>
@@ -453,8 +430,7 @@ export default function Link4AdminPage() {
                   className="w-full bg-[#27272a] border border-zinc-700 rounded-lg p-3 text-white focus:outline-none focus:border-green-500"
                 >
                   <option value={4}>4 Legs (Standard Link4)</option>
-                  <option value={5}>5 Legs (Turf Pick 5)</option>
-                  <option value={6}>6 Legs (Turf Pick 6)</option>
+                  <option value={3}>3 Legs (Link3)</option>
                 </select>
               </div>
 
@@ -483,45 +459,9 @@ export default function Link4AdminPage() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-zinc-400 mb-2">Allowed Sports</label>
-                {/* Featured / Highlighted Horse Racing Card */}
-                <div className="mb-3">
-                  <label
-                    className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition-colors ${
-                      allowedSports.includes('HORSE_RACING')
-                        ? 'bg-amber-500/15 border-amber-500/60 text-amber-300 shadow-sm'
-                        : 'bg-zinc-900/60 border-zinc-700 text-zinc-300 hover:border-amber-500/40'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <GiHorseHead className={`w-5 h-5 ${allowedSports.includes('HORSE_RACING') ? 'text-amber-400' : 'text-zinc-400'}`} />
-                      <div>
-                        <div className="font-bold text-xs flex items-center gap-1.5">
-                          <span>HORSE RACING</span>
-                          <span className="text-[10px] px-1.5 py-0.2 bg-amber-500/20 text-amber-300 rounded font-semibold border border-amber-500/30">
-                            Turf / Equibase
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-zinc-400">Picks on daily track race cards</div>
-                      </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={allowedSports.includes('HORSE_RACING')}
-                      onChange={() => toggleSport('HORSE_RACING')}
-                      className="hidden"
-                    />
-                    <div className={`w-4 h-4 rounded border flex items-center justify-center ${
-                      allowedSports.includes('HORSE_RACING') ? 'border-amber-500 bg-amber-500 text-black' : 'border-zinc-500'
-                    }`}>
-                      {allowedSports.includes('HORSE_RACING') && <div className="w-2 h-2 bg-black rounded-full" />}
-                    </div>
-                  </label>
-                </div>
-
-                <div className="text-xs text-zinc-500 mb-1.5 font-medium">Other Sports Leagues:</div>
+                <label className="block text-sm font-medium text-zinc-400 mb-2">Allowed Sports Leagues</label>
                 <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-                  {SPORTS.filter(s => s.id !== 'HORSE_RACING').map(sport => (
+                  {SPORTS.map(sport => (
                     <label
                       key={sport.id}
                       className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-colors ${
@@ -683,12 +623,6 @@ export default function Link4AdminPage() {
                       <div>
                         <div className="flex items-center gap-2 mb-1">
                           <h5 className="text-white font-bold text-lg">{segment.name}</h5>
-                          {(segment.allowedSports?.includes('HORSE_RACING') || (segment.legsCount && segment.legsCount > 4)) && (
-                            <span className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                              <GiHorseHead className="w-3 h-3" />
-                              {segment.legsCount ? `Turf ${segment.legsCount}` : 'Turf'}
-                            </span>
-                          )}
                         </div>
                         <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${status.color}`}>
                           {status.label}

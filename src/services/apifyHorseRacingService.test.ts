@@ -118,7 +118,8 @@ describe('Apify Equibase US Horse Racing Scraper Service', () => {
   });
 
   describe('DEFAULT_CURATED_TRACKS', () => {
-    it('contains curated tier-1 tracks and excludes minor tracks', () => {
+    it('contains curated tier-1 tracks including Turf Paradise (TUP)', () => {
+      expect(DEFAULT_CURATED_TRACKS).toContain('TUP');
       expect(DEFAULT_CURATED_TRACKS).toContain('AQU');
       expect(DEFAULT_CURATED_TRACKS).toContain('CD');
       expect(DEFAULT_CURATED_TRACKS).toContain('DMR');

@@ -5,7 +5,22 @@ import { Button } from '../../../components/ui/button';
 import { Loader2, ArrowLeft, RefreshCw, Trash2, Plus, Check } from 'lucide-react';
 import { GiHorseHead } from 'react-icons/gi';
 
-const DEFAULT_TRACK_LIST = ['AQU', 'CD', 'DMR', 'GP', 'SA', 'FG', 'OP', 'TAM', 'KEE', 'SAR', 'BEL', 'TUP'];
+export const CURATED_TIER1_TRACKS = [
+  { code: 'TUP', name: 'Turf Paradise', location: 'Phoenix, AZ' },
+  { code: 'CD', name: 'Churchill Downs', location: 'Louisville, KY' },
+  { code: 'DMR', name: 'Del Mar', location: 'Del Mar, CA' },
+  { code: 'GP', name: 'Gulfstream Park', location: 'Hallandale Beach, FL' },
+  { code: 'SA', name: 'Santa Anita Park', location: 'Arcadia, CA' },
+  { code: 'AQU', name: 'Aqueduct', location: 'Queens, NY' },
+  { code: 'FG', name: 'Fair Grounds', location: 'New Orleans, LA' },
+  { code: 'OP', name: 'Oaklawn Park', location: 'Hot Springs, AR' },
+  { code: 'TAM', name: 'Tampa Bay Downs', location: 'Tampa, FL' },
+  { code: 'KEE', name: 'Keeneland', location: 'Lexington, KY' },
+  { code: 'SAR', name: 'Saratoga', location: 'Saratoga Springs, NY' },
+  { code: 'BEL', name: 'Belmont Park', location: 'Elmont, NY' },
+];
+
+const DEFAULT_TRACK_LIST = CURATED_TIER1_TRACKS.map(t => t.code);
 
 export default function TurfSegmentDetail({ segmentId, onBack }: { segmentId: string, onBack: () => void }) {
   const [segment, setSegment] = useState<any>(null);
@@ -281,23 +296,25 @@ export default function TurfSegmentDetail({ segmentId, onBack }: { segmentId: st
             Curated Tracks Filter ({selectedTracks.length} active)
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {DEFAULT_TRACK_LIST.map(track => {
-              const isSelected = selectedTracks.includes(track);
+            {CURATED_TIER1_TRACKS.map(track => {
+              const isSelected = selectedTracks.includes(track.code);
               return (
                 <button
-                  key={track}
+                  key={track.code}
+                  title={`${track.name} (${track.location})`}
                   onClick={() => {
                     setSelectedTracks(prev =>
-                      prev.includes(track) ? prev.filter(t => t !== track) : [...prev, track]
+                      prev.includes(track.code) ? prev.filter(t => t !== track.code) : [...prev, track.code]
                     );
                   }}
-                  className={`px-2 py-1 text-xs font-bold rounded-lg transition-colors border ${
+                  className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-colors border flex items-center gap-1.5 ${
                     isSelected
                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
                       : 'bg-zinc-800 text-zinc-500 border-zinc-700 hover:text-zinc-300'
                   }`}
                 >
-                  {track}
+                  <span className="font-mono">{track.code}</span>
+                  <span className="font-normal opacity-90">({track.name})</span>
                 </button>
               );
             })}

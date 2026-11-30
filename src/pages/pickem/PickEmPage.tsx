@@ -1,6 +1,8 @@
 import { CharityBanner } from '../../components/pickem/CharityBanner';
 import { CharityProgressTracker } from '../../components/pickem/CharityProgressTracker';
 import { CampaignPrizeTeaser } from '../../components/pickem/CampaignPrizeTeaser';
+import { ParticipantBallotModal } from '../../components/pickem/ParticipantBallotModal';
+import { ConfidenceBoard } from '../../components/pickem/ConfidenceBoard';
 import { FirebaseImage } from '../../components/ui/FirebaseImage';
 import { getTeamShortName, isTeamMatch } from '../../lib/teamUtils';
 import { isMatchupLocked, getMatchupStartTime, getPropScoringCategory, getPropPlayerOrSubject, getPropTargetLine } from '../../utils/matchupUtils';
@@ -11,7 +13,7 @@ import { collection, getDocs, limit, doc, query, where, setDoc, getDoc, deleteDo
 import { db, auth } from '../../lib/firebase';
 import { useAuth } from '../../lib/auth-context';
 import { Button } from '../../components/ui/button';
-import { Layers, CheckCircle, Trophy, Lock, XCircle, Star, HelpCircle, AlertTriangle, ChevronRight, ExternalLink, RefreshCw, Sparkles } from 'lucide-react';
+import { Layers, CheckCircle, Trophy, Lock, XCircle, Star, HelpCircle, AlertTriangle, ChevronRight, ExternalLink, RefreshCw, Sparkles, ChevronUp, ChevronDown, Eye, ListOrdered, LayoutGrid } from 'lucide-react';
 import { MATCHUP_FINAL_STATUSES } from '../../services/espnScraper';
 
 export const getCampaignIds = (campaign: any, allCampaigns: any[] = []): string[] => {
@@ -141,6 +143,11 @@ export default function PickEmPage() {
   const [isEliminated, setIsEliminated] = useState(false);
   const [usedTeams, setUsedTeams] = useState<Set<string>>(new Set());
   const [charityProgress, setCharityProgress] = useState<{ pot: number } | null>(null);
+  const [selectedBallotParticipant, setSelectedBallotParticipant] = useState<any | null>(null);
+  const [confidenceLayoutView, setConfidenceLayoutView] = useState<'cards' | 'board' | 'split'>('cards');
+  const [confidenceSaving, setConfidenceSaving] = useState(false);
+  const [draggedCardMatchupId, setDraggedCardMatchupId] = useState<string | null>(null);
+  const [dragOverCardMatchupId, setDragOverCardMatchupId] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchCharityProgress = async () => {
@@ -808,6 +815,17 @@ export default function PickEmPage() {
            const totalDecided = (participantStats[uid].wins || 0) + (participantStats[uid].losses || 0);
            const winPct = totalDecided > 0 ? (((participantStats[uid].wins || 0) / totalDecided) * 100).toFixed(1) + '%' : '0.0%';
 
+           const userPicksList = participantStats[uid].picks || [];
+           let remainingPoints = 0;
+           userPicksList.forEach((pk: any) => {
+             if (leaderboardView === 'week' && Number(pk.week) !== Number(selectedWeek)) return;
+             if (!pk.status || pk.status === 'PENDING') {
+               remainingPoints += (pk.confidence !== undefined && pk.confidence !== null ? Number(pk.confidence) : 1);
+             }
+           });
+           const currentPts = Number(participantStats[uid].points || 0);
+           const possibleTotalPoints = currentPts + remainingPoints;
+
            return {
                id: uid,
                uid,
@@ -816,6 +834,8 @@ export default function PickEmPage() {
                tbValue,
                tbDisplay,
                winPct,
+               remainingPoints,
+               possibleTotalPoints,
                ...participantStats[uid]
            };
         }).sort((a, b) => {
@@ -1095,9 +1115,26 @@ export default function PickEmPage() {
       if (existingPick?.tiebreakerTotal !== undefined) {
         newPick.tiebreakerTotal = existingPick.tiebreakerTotal;
       }
-      if (existingPick?.confidence !== undefined) {
+      if (existingPick?.confidence !== undefined && existingPick.confidence > 0) {
         newPick.confidence = existingPick.confidence;
         newPick.pointsEarned = existingPick.confidence;
+      } else if (selectedCampaign?.format === 'CONFIDENCE') {
+        // Auto-assign next open confidence point slot from max down to 1
+        const maxPts = selectedCampaign.pickLimit > 0 ? selectedCampaign.pickLimit : matchups.length;
+        const usedConfidences = new Set(
+          Object.entries(userPicks)
+            .filter(([mId, p]: any) => mId !== matchup.id && p.confidence !== undefined && p.confidence > 0)
+            .map(([, p]: any) => p.confidence)
+        );
+        let assignedConfidence = 1;
+        for (let pt = maxPts; pt >= 1; pt--) {
+          if (!usedConfidences.has(pt)) {
+            assignedConfidence = pt;
+            break;
+          }
+        }
+        newPick.confidence = assignedConfidence;
+        newPick.pointsEarned = assignedConfidence;
       }
 
       try {
@@ -1131,6 +1168,79 @@ export default function PickEmPage() {
       console.error('Failed to save pick', err);
       alert('Failed to save pick: ' + (err.message || String(err)));
     }
+  };
+
+  const handleReorderConfidence = async (newOrderedItems: { matchup: any; pick: any; confidence: number }[]) => {
+    if (!user || !selectedCampaign) return;
+
+    // Filter out items whose matchups are locked
+    const validAssignments: { matchupId: string; confidence: number }[] = [];
+    const nextUserPicks = { ...userPicks };
+
+    newOrderedItems.forEach(item => {
+      if (isMatchupLocked(item.matchup)) return;
+      validAssignments.push({ matchupId: item.matchup.id, confidence: item.confidence });
+      if (nextUserPicks[item.matchup.id]) {
+        nextUserPicks[item.matchup.id] = {
+          ...nextUserPicks[item.matchup.id],
+          confidence: item.confidence,
+          pointsEarned: item.confidence
+        };
+      }
+    });
+
+    setUserPicks(nextUserPicks);
+    setConfidenceSaving(true);
+
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/pickem/reorder-confidence', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          campaignId: selectedCampaign.id,
+          week: selectedWeek,
+          assignments: validAssignments
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to persist reordered confidence points.');
+      }
+      triggerLeaderboardRebuild();
+    } catch (err: any) {
+      console.error('Failed to reorder confidence points:', err);
+      alert('Failed to save confidence order: ' + (err.message || String(err)));
+    } finally {
+      setConfidenceSaving(false);
+    }
+  };
+
+  const handleSwapMatchupConfidence = (sourceMatchupId: string, targetMatchupId: string) => {
+    if (sourceMatchupId === targetMatchupId) return;
+    const sourcePick = userPicks[sourceMatchupId];
+    const targetPick = userPicks[targetMatchupId];
+    const sourceMatchup = matchups.find(m => m.id === sourceMatchupId);
+    const targetMatchup = matchups.find(m => m.id === targetMatchupId);
+
+    if (!sourcePick?.pick?.teamId || !targetPick?.pick?.teamId) return;
+    if (isMatchupLocked(sourceMatchup) || isMatchupLocked(targetMatchup)) {
+      alert("Cannot swap confidence: One or both of these games is locked.");
+      return;
+    }
+
+    const sourceConf = sourcePick.confidence || 1;
+    const targetConf = targetPick.confidence || 1;
+
+    // Swap values
+    const assignments = [
+      { matchup: sourceMatchup, pick: sourcePick, confidence: targetConf },
+      { matchup: targetMatchup, pick: targetPick, confidence: sourceConf }
+    ];
+    handleReorderConfidence(assignments);
   };
 
   if (loading) return <div className="p-8 text-center text-zinc-500">Loading Pick'em...</div>;
@@ -1324,7 +1434,7 @@ export default function PickEmPage() {
           )}
 
           {selectedCampaign && (
-            <div className="mb-6 p-4 bg-[#18181A] border border-zinc-800 rounded-xl flex items-center justify-between">
+            <div className="mb-6 p-4 bg-[#18181A] border border-zinc-800 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                <div>
                   <div className="flex items-center gap-2">
                      <h3 className="text-white font-bold">{selectedCampaign.pickLimit > 0 ? "Weekly Pick Limit" : "Weekly Picks"}</h3>
@@ -1341,14 +1451,76 @@ export default function PickEmPage() {
                   <p className="text-sm text-zinc-400">
                      {(selectedCampaign?.isEnded || selectedCampaign?.status === 'ENDED')
                         ? "This campaign has ended and pick submissions are closed."
-                        : (selectedCampaign.pickLimit > 0 
-                            ? `You can make up to ${selectedCampaign.pickLimit} picks for this campaign per week.`
-                            : "Picks are saved automatically as you make them. Make sure you don't miss any games!")}
+                        : (selectedCampaign.format === 'CONFIDENCE'
+                            ? "Assign confidence points to your picks. Drag & drop cards or use the board view to reorder!"
+                            : (selectedCampaign.pickLimit > 0 
+                                ? `You can make up to ${selectedCampaign.pickLimit} picks for this campaign per week.`
+                                : "Picks are saved automatically as you make them. Make sure you don't miss any games!"))}
                   </p>
                </div>
-               <div className="text-2xl font-black" style={{ color: primaryColor, textShadow: '0 1px 2px rgba(0, 0, 0, 0.9), 0 0 1px rgba(0, 0, 0, 1)' }}>
-                 {Object.values(userPicks).filter((p: any) => p.pick?.teamId).length} <span className="text-lg text-zinc-500">/ {selectedCampaign.pickLimit > 0 ? Math.min(selectedCampaign.pickLimit, matchups.length) : matchups.length}</span>
+               <div className="flex items-center gap-4 self-end sm:self-center">
+                 {selectedCampaign?.format === 'CONFIDENCE' && (
+                   <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-1">
+                     <button
+                       type="button"
+                       onClick={() => setConfidenceLayoutView('cards')}
+                       className={`flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-colors ${confidenceLayoutView === 'cards' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-white'}`}
+                       title="Card Grid with Drag & Drop"
+                     >
+                       <LayoutGrid className="w-3.5 h-3.5" />
+                       <span className="hidden sm:inline">Cards</span>
+                     </button>
+                     <button
+                       type="button"
+                       onClick={() => setConfidenceLayoutView('board')}
+                       className={`flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-colors ${confidenceLayoutView === 'board' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-white'}`}
+                       title="Confidence Ladder Board"
+                     >
+                       <ListOrdered className="w-3.5 h-3.5" />
+                       <span className="hidden sm:inline">Ladder</span>
+                     </button>
+                     <button
+                       type="button"
+                       onClick={() => setConfidenceLayoutView('split')}
+                       className={`hidden lg:flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-colors ${confidenceLayoutView === 'split' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-white'}`}
+                       title="Side-by-side View"
+                     >
+                       <Layers className="w-3.5 h-3.5" />
+                       <span>Split</span>
+                     </button>
+                   </div>
+                 )}
+                 <div className="text-2xl font-black" style={{ color: primaryColor, textShadow: '0 1px 2px rgba(0, 0, 0, 0.9), 0 0 1px rgba(0, 0, 0, 1)' }}>
+                   {Object.values(userPicks).filter((p: any) => p.pick?.teamId).length} <span className="text-lg text-zinc-500">/ {selectedCampaign.pickLimit > 0 ? Math.min(selectedCampaign.pickLimit, matchups.length) : matchups.length}</span>
+                 </div>
                </div>
+            </div>
+          )}
+
+          {/* Dedicated Confidence Board View (when view is 'board' or 'split') */}
+          {selectedCampaign?.format === 'CONFIDENCE' && (confidenceLayoutView === 'board' || confidenceLayoutView === 'split') && (
+            <div className="mb-6">
+              {(() => {
+                const maxPts = selectedCampaign.pickLimit > 0 ? selectedCampaign.pickLimit : matchups.length;
+                const pickedItems = matchups
+                  .filter(m => userPicks[m.id]?.pick?.teamId)
+                  .map(m => ({
+                    matchup: m,
+                    pick: userPicks[m.id],
+                    confidence: userPicks[m.id]?.confidence || 1
+                  }))
+                  .sort((a, b) => b.confidence - a.confidence);
+
+                return (
+                  <ConfidenceBoard
+                    items={pickedItems}
+                    maxPoints={maxPts}
+                    primaryColor={primaryColor}
+                    onReorder={(newItems) => handleReorderConfidence(newItems)}
+                    saving={confidenceSaving}
+                  />
+                );
+              })()}
             </div>
           )}
 
@@ -1359,7 +1531,7 @@ export default function PickEmPage() {
           <Layers className="w-12 h-12 mx-auto mb-4 text-zinc-600" />
           <p className="text-zinc-400 text-lg">No matchups scheduled for Week {selectedWeek}.</p>
         </div>
-          ) : (
+          ) : confidenceLayoutView === 'board' ? null : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {(() => {
                 const weekTbMatchup = getWeekTiebreakerMatchup(selectedCampaign, matchups);
@@ -1396,8 +1568,42 @@ export default function PickEmPage() {
                 const isPropMatchup = !!propCategory || !!propPlayerInfo || m.type === 'PROP' || m.type === 'STATS' || m.metadata?.isPropMatchup || m.league === 'SCRIPTLESS';
                 const isOverUnderMatchup = m.type === 'OVER_UNDER' || m.metadata?.propType === 'OVER_UNDER';
 
+                const isConfidenceMode = selectedCampaign?.format === 'CONFIDENCE';
+                const canDragCard = isConfidenceMode && !isLocked && !!pick?.pick?.teamId;
+                const isCardDropTarget = dragOverCardMatchupId === m.id && draggedCardMatchupId !== m.id;
+
                 return (
-                  <div key={m.id} className="bg-[#121212] border border-zinc-800 rounded-xl overflow-hidden flex flex-col">
+                  <div
+                    key={m.id}
+                    draggable={canDragCard}
+                    onDragStart={(e) => {
+                      if (!canDragCard) return;
+                      setDraggedCardMatchupId(m.id);
+                      e.dataTransfer.setData('text/plain', m.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!isConfidenceMode || isLocked || !pick?.pick?.teamId) return;
+                      e.preventDefault();
+                      if (dragOverCardMatchupId !== m.id) setDragOverCardMatchupId(m.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverCardMatchupId === m.id) setDragOverCardMatchupId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const sourceId = draggedCardMatchupId || e.dataTransfer.getData('text/plain');
+                      setDraggedCardMatchupId(null);
+                      setDragOverCardMatchupId(null);
+                      if (sourceId && sourceId !== m.id) {
+                        handleSwapMatchupConfidence(sourceId, m.id);
+                      }
+                    }}
+                    className={`bg-[#121212] border rounded-xl overflow-hidden flex flex-col transition-all ${
+                      isCardDropTarget ? 'ring-2 ring-emerald-500 border-emerald-500 scale-[1.01]' :
+                      canDragCard ? 'border-zinc-800 hover:border-zinc-700 cursor-grab active:cursor-grabbing' :
+                      'border-zinc-800'
+                    }`}
+                  >
                     <div className="p-3 bg-[#18181A] border-b border-zinc-800 text-xs text-zinc-400 font-medium flex justify-between items-center">
                       <div className="flex items-center gap-2 flex-wrap">
                         {m.league === 'SCRIPTLESS' ? (
@@ -1592,32 +1798,95 @@ disabled={isLocked || (selectedCampaign?.format === 'SURVIVOR' && usedTeams.has(
 
                       
                       {selectedCampaign?.format === 'CONFIDENCE' && pick && (
-                        <div className="mt-4 p-3 bg-[#18181A] border border-zinc-800 rounded-lg">
-                           <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-2">Confidence Points</label>
-                           <p className="text-zinc-500 text-sm mb-2">Assign points to this pick (e.g. 1 to 10)</p>
-                           <input
-                             type="number"
-                             min="1"
-                             placeholder="Points"
-                             value={pick.confidence || ''}
-                             onChange={(e) => {
-                               const conf = parseInt(e.target.value) || 1;
-                               if (!userPicks[m.id]?.id) return;
-                               const pickIdToUpdate = userPicks[m.id].id;
-                               setUserPicks(prev => ({
-                                 ...prev,
-                                 [m.id]: { ...prev[m.id], confidence: conf }
-                               }));
-                               
-                               updateDoc(doc(db, 'pickemPicks', pickIdToUpdate), { confidence: conf, pointsEarned: conf })
-                                 .catch((err) => {
-                                   console.error("Failed to update confidence", err);
-                                   alert("Failed to save confidence points: " + (err.message || String(err)));
-                                 });
-                             }}
-                             disabled={isLocked}
-                             className="w-full bg-[#121212] border border-zinc-700 rounded-lg px-4 py-2 text-white disabled:opacity-50"
-                           />
+                        <div className="mt-3 p-3 bg-zinc-900/90 border border-zinc-800 rounded-xl">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                              <Trophy className="w-3.5 h-3.5 text-amber-400" /> Confidence Points
+                            </span>
+                            {isLocked ? (
+                              <span className="flex items-center gap-1 text-[10px] font-bold text-zinc-400 bg-zinc-800 px-2 py-0.5 rounded border border-zinc-700">
+                                <Lock className="w-2.5 h-2.5" /> Locked at Kickoff
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-zinc-500 font-medium">
+                                Drag cards to reorder
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-3 bg-[#141416] border border-zinc-800 rounded-lg p-2.5">
+                            <div className="flex items-center gap-3">
+                              <div
+                                className="w-10 h-10 rounded-lg flex flex-col items-center justify-center font-black shadow-inner shrink-0"
+                                style={{
+                                  backgroundColor: `${primaryColor}22`,
+                                  color: primaryColor,
+                                  border: `1px solid ${primaryColor}44`
+                                }}
+                              >
+                                <span className="text-[9px] uppercase leading-none opacity-80">Pts</span>
+                                <span className="text-base leading-none">{pick.confidence || 1}</span>
+                              </div>
+                              <div>
+                                <span className="text-xs font-bold text-white block">
+                                  Worth {pick.confidence || 1} {pick.confidence === 1 ? 'Point' : 'Points'}
+                                </span>
+                                <span className="text-[10px] text-zinc-500 block">
+                                  {isLocked ? "Points locked for this game" : "Swaps with other bowl picks"}
+                                </span>
+                              </div>
+                            </div>
+
+                            {!isLocked && (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const maxPts = selectedCampaign.pickLimit > 0 ? selectedCampaign.pickLimit : matchups.length;
+                                    const currentConf = pick.confidence || 1;
+                                    if (currentConf >= maxPts) return;
+                                    // Find another matchup that has currentConf + 1 to swap
+                                    const otherMatchup = matchups.find(om => {
+                                      if (om.id === m.id || isMatchupLocked(om)) return false;
+                                      const op = userPicks[om.id];
+                                      return op?.confidence === currentConf + 1;
+                                    });
+                                    if (otherMatchup) {
+                                      handleSwapMatchupConfidence(m.id, otherMatchup.id);
+                                    } else {
+                                      handleReorderConfidence([{ matchup: m, pick, confidence: currentConf + 1 }]);
+                                    }
+                                  }}
+                                  title="Increase confidence (swap up)"
+                                  className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition-colors border border-zinc-700/60"
+                                >
+                                  <ChevronUp className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const currentConf = pick.confidence || 1;
+                                    if (currentConf <= 1) return;
+                                    // Find another matchup that has currentConf - 1 to swap
+                                    const otherMatchup = matchups.find(om => {
+                                      if (om.id === m.id || isMatchupLocked(om)) return false;
+                                      const op = userPicks[om.id];
+                                      return op?.confidence === currentConf - 1;
+                                    });
+                                    if (otherMatchup) {
+                                      handleSwapMatchupConfidence(m.id, otherMatchup.id);
+                                    } else {
+                                      handleReorderConfidence([{ matchup: m, pick, confidence: currentConf - 1 }]);
+                                    }
+                                  }}
+                                  title="Decrease confidence (swap down)"
+                                  className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition-colors border border-zinc-700/60"
+                                >
+                                  <ChevronDown className="w-4 h-4" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
 
@@ -1832,14 +2101,22 @@ disabled={isLocked || (selectedCampaign?.format === 'SURVIVOR' && usedTeams.has(
                   </div>
                 </div>
 
-                <div className="grid grid-cols-4 gap-2 sm:gap-4 divide-x divide-zinc-800 bg-[#121212] border border-zinc-800 rounded-lg p-2.5 sm:px-4">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3 divide-x divide-zinc-800 bg-[#121212] border border-zinc-800 rounded-lg p-2.5 sm:px-4">
                   <div className="text-center px-1 sm:px-2">
                     <span className="text-[10px] sm:text-xs text-zinc-500 font-medium block uppercase tracking-wider">Rank</span>
                     <span className="text-sm sm:text-base font-bold text-white">#{myRank}</span>
                   </div>
                   <div className="text-center px-1 sm:px-2">
-                    <span className="text-[10px] sm:text-xs text-zinc-500 font-medium block uppercase tracking-wider">Points</span>
+                    <span className="text-[10px] sm:text-xs text-zinc-500 font-medium block uppercase tracking-wider">Score</span>
                     <span className="text-sm sm:text-base font-bold inline-block" style={pointsStyle}>{myPoints}</span>
+                  </div>
+                  <div className="text-center px-1 sm:px-2">
+                    <span className="text-[10px] sm:text-xs text-zinc-500 font-medium block uppercase tracking-wider">Remaining</span>
+                    <span className="text-sm sm:text-base font-bold text-amber-400">+{myData.remainingPoints !== undefined ? myData.remainingPoints : 0}</span>
+                  </div>
+                  <div className="text-center px-1 sm:px-2">
+                    <span className="text-[10px] sm:text-xs text-zinc-500 font-medium block uppercase tracking-wider">Max Possible</span>
+                    <span className="text-sm sm:text-base font-bold text-emerald-400">{myData.possibleTotalPoints !== undefined ? myData.possibleTotalPoints : myPoints}</span>
                   </div>
                   <div className="text-center px-1 sm:px-2">
                     <span className="text-[10px] sm:text-xs text-zinc-500 font-medium block uppercase tracking-wider">Record</span>
@@ -1884,13 +2161,15 @@ disabled={isLocked || (selectedCampaign?.format === 'SURVIVOR' && usedTeams.has(
                     <>
                       <thead className="bg-[#18181A] text-zinc-400 border-b border-zinc-800">
                         <tr>
-                          <th className="px-6 py-4 font-medium w-16 text-center">Rank</th>
-                          <th className="px-6 py-4 font-medium">Participant</th>
-                          <th className="px-6 py-4 font-medium text-center">Points</th>
-                          <th className="px-6 py-4 font-medium text-center">W-L-P</th>
-                          <th className="px-6 py-4 font-medium text-center">Win %</th>
+                          <th className="px-5 py-4 font-medium w-16 text-center">Rank</th>
+                          <th className="px-5 py-4 font-medium">Participant</th>
+                          <th className="px-4 py-4 font-medium text-center">Score</th>
+                          <th className="px-4 py-4 font-medium text-center text-amber-400" title="Possible score points remaining from uncompleted games">Remaining</th>
+                          <th className="px-4 py-4 font-medium text-center text-emerald-400" title="Maximum possible total score (current + remaining)">Possible Total</th>
+                          <th className="px-4 py-4 font-medium text-center">W-L-P</th>
+                          <th className="px-4 py-4 font-medium text-center">Win %</th>
                           {showTiebreakerCol && (
-                            <th className="px-6 py-4 font-medium text-center">Tiebreaker</th>
+                            <th className="px-4 py-4 font-medium text-center">Tiebreaker</th>
                           )}
                           <th className="px-6 py-4 font-medium text-left">Week {selectedWeek} Picks</th>
                         </tr>
@@ -1902,14 +2181,19 @@ disabled={isLocked || (selectedCampaign?.format === 'SURVIVOR' && usedTeams.has(
                           const pushes = isNaN(participant.pushes) ? 0 : Number(participant.pushes);
                           const totalDecided = wins + losses;
                           const winPct = participant.winPct || (totalDecided > 0 ? ((wins / totalDecided) * 100).toFixed(1) + '%' : '0.0%');
+                          const currentPts = isNaN(participant.points) ? 0 : Number(participant.points);
+                          const remainingPts = participant.remainingPoints !== undefined ? Number(participant.remainingPoints) : 0;
+                          const possibleTotal = participant.possibleTotalPoints !== undefined ? Number(participant.possibleTotalPoints) : (currentPts + remainingPts);
 
                           return (
                           <tr
                             key={participant.uid}
-                            className={`hover:bg-zinc-800/20 transition-colors ${participant.uid === user?.uid ? '' : ''}`}
+                            onClick={() => setSelectedBallotParticipant(participant)}
+                            className={`hover:bg-zinc-800/40 transition-colors cursor-pointer group ${participant.uid === user?.uid ? '' : ''}`}
                             style={participant.uid === user?.uid ? { backgroundColor: `${primaryColor}0D` } : undefined}
+                            title="Click to inspect full ballot"
                           >
-                            <td className="px-6 py-4 text-center">
+                            <td className="px-5 py-4 text-center">
                               <span className={`inline-flex items-center justify-center w-8 h-8 rounded-full font-bold ${
                                 index === 0 ? 'bg-yellow-500/20 text-yellow-500' :
                                 index === 1 ? 'bg-zinc-300/20 text-zinc-300' :
@@ -1919,19 +2203,30 @@ disabled={isLocked || (selectedCampaign?.format === 'SURVIVOR' && usedTeams.has(
                                 {index + 1}
                               </span>
                             </td>
-                            <td className="px-6 py-4">
-                              <div className="flex items-center gap-3">
-                                <FirebaseImage fallback={`https://api.dicebear.com/7.x/avataaars/svg?seed=${participant.id || "guest"}`} src={participant.avatar} alt={participant.name} className="w-8 h-8 rounded-full bg-zinc-800" loading="lazy" />
-                                <span className="font-medium text-white">{participant.name} {participant.uid === user?.uid && '(You)'}</span>
+                            <td className="px-5 py-4">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <FirebaseImage fallback={`https://api.dicebear.com/7.x/avataaars/svg?seed=${participant.id || "guest"}`} src={participant.avatar} alt={participant.name} className="w-8 h-8 rounded-full bg-zinc-800 shrink-0" loading="lazy" />
+                                  <span className="font-medium text-white truncate">{participant.name} {participant.uid === user?.uid && '(You)'}</span>
+                                </div>
+                                <span className="opacity-0 group-hover:opacity-100 transition-opacity text-xs font-semibold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/60 hidden sm:inline-flex items-center gap-1">
+                                  <Eye className="w-3 h-3" /> View Ballot
+                                </span>
                               </div>
                             </td>
-                            <td className="px-6 py-4 text-center">
-                              <span className="font-bold text-lg inline-block" style={pointsStyle}>{isNaN(participant.points) ? 0 : String(participant.points)}</span>
+                            <td className="px-4 py-4 text-center">
+                              <span className="font-bold text-lg inline-block" style={pointsStyle}>{currentPts}</span>
                             </td>
-                            <td className="px-6 py-4 text-center text-zinc-400 font-mono">
+                            <td className="px-4 py-4 text-center">
+                              <span className="font-mono font-semibold text-sm text-amber-400">+{remainingPts}</span>
+                            </td>
+                            <td className="px-4 py-4 text-center">
+                              <span className="font-mono font-bold text-base text-emerald-400">{possibleTotal}</span>
+                            </td>
+                            <td className="px-4 py-4 text-center text-zinc-400 font-mono">
                               {wins}-{losses}-{pushes}
                             </td>
-                            <td className="px-6 py-4 text-center text-zinc-300 font-mono">
+                            <td className="px-4 py-4 text-center text-zinc-300 font-mono">
                               {winPct}
                             </td>
                             {showTiebreakerCol && (
@@ -2054,13 +2349,29 @@ disabled={isLocked || (selectedCampaign?.format === 'SURVIVOR' && usedTeams.has(
                             if (pick.status === 'WIN') borderColorClass = 'border-green-500';
                             else if (pick.status === 'LOSS') borderColorClass = 'border-red-500';
 
+                            const confidenceVal = pick.confidence !== undefined && pick.confidence !== null ? pick.confidence : null;
+
                             return (
-                              <div key={pick.id || pick.matchupId || teamId} className={`w-8 h-8 rounded-full border-2 overflow-hidden bg-zinc-800 flex-shrink-0 ${borderColorClass}`} title={`${altText} - ${pick.status}`}>
-                                {imageUrl ? (
-                                  <FirebaseImage src={imageUrl} alt={altText} className="w-full h-full object-contain p-0.5" />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-zinc-300">
-                                    {displayLabel}
+                              <div
+                                key={pick.id || pick.matchupId || teamId}
+                                className={`relative w-8 h-8 rounded-full border-2 bg-zinc-800 flex-shrink-0 ${borderColorClass}`}
+                                title={`${altText}${confidenceVal ? ` (${confidenceVal} pts)` : ''} - ${pick.status}`}
+                              >
+                                <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                                  {imageUrl ? (
+                                    <FirebaseImage src={imageUrl} alt={altText} className="w-full h-full object-contain p-0.5" />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-zinc-300">
+                                      {displayLabel}
+                                    </div>
+                                  )}
+                                </div>
+                                {confidenceVal !== null && (
+                                  <div
+                                    className="absolute -bottom-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full text-[9px] font-black text-black flex items-center justify-center shadow-md leading-none border border-black/40"
+                                    style={{ backgroundColor: primaryColor }}
+                                  >
+                                    {confidenceVal}
                                   </div>
                                 )}
                               </div>
@@ -2081,6 +2392,20 @@ disabled={isLocked || (selectedCampaign?.format === 'SURVIVOR' && usedTeams.has(
         </div>
       )}
       </>
+      )}
+
+      {/* Participant Ballot Inspection Modal */}
+      {selectedBallotParticipant && (
+        <ParticipantBallotModal
+          isOpen={!!selectedBallotParticipant}
+          onClose={() => setSelectedBallotParticipant(null)}
+          participant={selectedBallotParticipant}
+          matchups={matchups}
+          allCampaignMatchups={allCampaignMatchups}
+          week={selectedWeek}
+          format={selectedCampaign?.format}
+          primaryColor={primaryColor}
+        />
       )}
     </div>
   );

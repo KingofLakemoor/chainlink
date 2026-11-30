@@ -13,6 +13,8 @@ interface LeaderboardParticipant {
   displayName: string;
   avatar: string;
   points: number;
+  remainingPoints?: number;
+  possibleTotalPoints?: number;
   wins: number;
   losses: number;
   pushes: number;
@@ -486,6 +488,18 @@ export async function generateAndSavePickemLeaderboard(campaignId: string): Prom
       // In season standings, attach currentWeek picks to participant.picks
       // (Full weekly breakdown for each week is indexed in weeklyRecord[w] without massive duplicate payload)
       const currentWeekPicks = s.weekly[currentWeek]?.picks || [];
+
+      // Calculate remaining potential points and possible total across all participant's picks
+      let remainingPoints = 0;
+      Object.values(s.weekly).forEach(wObj => {
+        wObj.picks.forEach((pk: any) => {
+          if (!pk.status || pk.status === 'PENDING') {
+            remainingPoints += (pk.confidence !== undefined && pk.confidence !== null ? Number(pk.confidence) : 1);
+          }
+        });
+      });
+      const possibleTotalPoints = s.points + remainingPoints;
+
       return {
         id: s.uid,
         uid: s.uid,
@@ -495,6 +509,8 @@ export async function generateAndSavePickemLeaderboard(campaignId: string): Prom
         displayName: s.displayName,
         avatar: s.avatar,
         points: s.points,
+        remainingPoints,
+        possibleTotalPoints,
         wins: s.wins,
         losses: s.losses,
         pushes: s.pushes,
@@ -532,6 +548,14 @@ export async function generateAndSavePickemLeaderboard(campaignId: string): Prom
         const totalDecided = wStat.wins + wStat.losses;
         const winPct = totalDecided > 0 ? ((wStat.wins / totalDecided) * 100).toFixed(1) + '%' : '0.0%';
 
+        let remainingPoints = 0;
+        wStat.picks.forEach((pk: any) => {
+          if (!pk.status || pk.status === 'PENDING') {
+            remainingPoints += (pk.confidence !== undefined && pk.confidence !== null ? Number(pk.confidence) : 1);
+          }
+        });
+        const possibleTotalPoints = wStat.points + remainingPoints;
+
         return {
           id: s.uid,
           uid: s.uid,
@@ -541,6 +565,8 @@ export async function generateAndSavePickemLeaderboard(campaignId: string): Prom
           displayName: s.displayName,
           avatar: s.avatar,
           points: wStat.points,
+          remainingPoints,
+          possibleTotalPoints,
           wins: wStat.wins,
           losses: wStat.losses,
           pushes: wStat.pushes,

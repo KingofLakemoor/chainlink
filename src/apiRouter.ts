@@ -971,6 +971,81 @@ apiRouter.post("/pickem/clear-pick", validateAuth, async (req, res) => {
   }
 });
 
+apiRouter.post("/pickem/reorder-confidence", validateAuth, async (req, res) => {
+  try {
+    const uid = (req as any).uid;
+    const { campaignId, week, assignments } = req.body;
+
+    if (!campaignId || !Array.isArray(assignments) || assignments.length === 0) {
+      return res.status(400).json({ success: false, error: "Missing campaignId or assignments array" });
+    }
+
+    if (!adminDb) return res.status(500).json({ success: false, error: "adminDb not initialized" });
+
+    const campDoc = await adminDb.collection('pickemCampaigns').doc(campaignId).get();
+    if (campDoc.exists) {
+      const campaign = campDoc.data()!;
+      if (campaign.isEnded || campaign.status === 'ENDED') {
+        return res.status(400).json({ success: false, error: "This campaign has ended and is finalized. Picks are locked." });
+      }
+    }
+
+    const targetWeek = Number(week) || 1;
+    const matchupIds = assignments.map(a => a.matchupId).filter(Boolean);
+
+    // Fetch matchups to verify individual game lock status
+    const matchupDocs = await Promise.all(
+      matchupIds.map(id => adminDb!.collection('pickemMatchups').doc(id).get().catch(() => null))
+    );
+    const lockedMatchupIds = new Set<string>();
+    matchupDocs.forEach(docSnap => {
+      if (docSnap && docSnap.exists) {
+        const m = docSnap.data()!;
+        if (isMatchupLocked(m)) {
+          lockedMatchupIds.add(docSnap.id);
+        }
+      }
+    });
+
+    const batch = adminDb.batch();
+    const updatedPicks: any[] = [];
+    const skippedLocked: string[] = [];
+
+    for (const item of assignments) {
+      const { matchupId, confidence } = item;
+      if (!matchupId || typeof confidence !== 'number') continue;
+
+      if (lockedMatchupIds.has(matchupId)) {
+        skippedLocked.push(matchupId);
+        continue;
+      }
+
+      const docId = `${campaignId}_${targetWeek}_${matchupId}_${uid}`;
+      const pickRef = adminDb.collection('pickemPicks').doc(docId);
+      const updateData: any = {
+        confidence,
+        pointsEarned: confidence,
+        updatedAt: Date.now()
+      };
+      batch.set(pickRef, updateData, { merge: true });
+      updatedPicks.push({ matchupId, confidence, docId });
+    }
+
+    if (updatedPicks.length > 0) {
+      await batch.commit();
+
+      generateAndSavePickemLeaderboard(campaignId).catch(err => {
+        console.warn('[apiRouter] Background leaderboard sync error after confidence reorder:', err);
+      });
+    }
+
+    res.json({ success: true, updatedCount: updatedPicks.length, updatedPicks, skippedLocked });
+  } catch (e: any) {
+    console.error("Reorder confidence picks error:", e.message, e);
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
 // Pickem Static Leaderboard endpoints
 apiRouter.get("/pickem/leaderboard", async (req, res) => {
   try {

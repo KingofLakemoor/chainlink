@@ -159,7 +159,7 @@ export default function TurfSegmentDetail({ segmentId, onBack }: { segmentId: st
       const token = await auth.currentUser?.getIdToken();
       const matchupsToSlot = poolMatchups.filter(m => selectedPoolIds.includes(String(m.gameId || m.id)));
 
-      const res = await fetch('/api/admin/link4/add-matchups', {
+      const res = await fetch('/api/admin/turf/slot-matchups', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -231,7 +231,7 @@ export default function TurfSegmentDetail({ segmentId, onBack }: { segmentId: st
   const handleDeleteMatchup = async (matchupId: string) => {
     try {
       const token = await auth.currentUser?.getIdToken();
-      const res = await fetch('/api/admin/link4/delete-matchup', {
+      const res = await fetch('/api/admin/turf/delete-matchup', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

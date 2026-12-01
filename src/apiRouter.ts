@@ -2244,6 +2244,93 @@ apiRouter.post("/admin/link4/delete-matchup", validateAdmin, async (req, res) =>
   }
 });
 
+// --- Turf (Horse Racing) Admin Endpoints ---
+
+apiRouter.post("/admin/turf/slot-matchups", validateAdmin, async (req, res) => {
+  try {
+    const { segmentId, matchups } = req.body;
+    if (!segmentId || !Array.isArray(matchups) || matchups.length === 0) {
+      return res.status(400).json({ success: false, error: "Missing segmentId or matchups array" });
+    }
+    if (!adminDb) return res.status(500).json({ success: false, error: "adminDb not initialized" });
+
+    let batch = adminDb.batch();
+    let batchCount = 0;
+    let count = 0;
+
+    for (const m of matchups) {
+      const rawId = String(m.gameId || m.id || '');
+      const gameIdStr = rawId.replace(new RegExp(`^${segmentId}_`), '');
+      if (!gameIdStr) continue;
+
+      const turfMatchupId = `${segmentId}_${gameIdStr}`;
+      const docRef = adminDb.collection('link4Matchups').doc(turfMatchupId);
+
+      const metadataToSave = m.metadata ? JSON.parse(JSON.stringify(m.metadata)) : {};
+      const homeTeamToSave = m.homeTeam ? JSON.parse(JSON.stringify(m.homeTeam)) : null;
+      const awayTeamToSave = m.awayTeam ? JSON.parse(JSON.stringify(m.awayTeam)) : null;
+
+      const rawStart = m.startTime;
+      const validStartTime = typeof rawStart === 'number' ? rawStart : (rawStart ? new Date(rawStart).getTime() : Date.now());
+
+      const fallbackTitle = metadataToSave.trackName
+        ? `${metadataToSave.trackName}${metadataToSave.raceNumber ? ` R${metadataToSave.raceNumber}` : ''}`
+        : 'Horse Race';
+
+      batch.set(docRef, {
+        segmentId,
+        gameId: gameIdStr,
+        title: m.title || fallbackTitle,
+        startTime: isNaN(validStartTime) ? Date.now() : validStartTime,
+        status: m.status || 'STATUS_SCHEDULED',
+        statusDesc: m.statusDesc || '',
+        homeTeam: homeTeamToSave,
+        awayTeam: awayTeamToSave,
+        league: m.league || 'HORSE_RACING',
+        type: 'STANDARD',
+        link4Excluded: false,
+        metadata: metadataToSave,
+        updatedAt: Date.now()
+      }, { merge: true });
+
+      count++;
+      batchCount++;
+      if (batchCount >= 400) {
+        await batch.commit();
+        batch = adminDb.batch();
+        batchCount = 0;
+      }
+    }
+
+    if (batchCount > 0) {
+      await batch.commit();
+    }
+    invalidateMatchupCaches();
+
+    res.json({ success: true, count });
+  } catch (e: any) {
+    console.error('Turf slot matchups error:', e);
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+apiRouter.post("/admin/turf/delete-matchup", validateAdmin, async (req, res) => {
+  try {
+    const { matchupId } = req.body;
+    if (!matchupId) {
+      return res.status(400).json({ success: false, error: "Missing matchupId" });
+    }
+    if (!adminDb) return res.status(500).json({ success: false, error: "adminDb not initialized" });
+
+    await adminDb.collection('link4Matchups').doc(matchupId).delete();
+    invalidateMatchupCaches();
+    res.json({ success: true });
+  } catch (e: any) {
+    console.error('Turf delete matchup error:', e);
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
 apiRouter.post("/admin/pickem/payout", validateAdmin, async (req, res) => {
   try {
     const { campaignId, force, customPrizePot } = req.body;

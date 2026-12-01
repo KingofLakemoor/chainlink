@@ -157,9 +157,9 @@ export default function TurfSegmentDetail({ segmentId, onBack }: { segmentId: st
     setSlottingLoading(true);
     try {
       const token = await auth.currentUser?.getIdToken();
-      const matchupsToSlot = poolMatchups.filter(m => selectedPoolIds.includes(m.gameId));
+      const matchupsToSlot = poolMatchups.filter(m => selectedPoolIds.includes(String(m.gameId || m.id)));
 
-      const res = await fetch('/api/admin/link4/slot-matchups', {
+      const res = await fetch('/api/admin/link4/add-matchups', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -396,11 +396,12 @@ export default function TurfSegmentDetail({ segmentId, onBack }: { segmentId: st
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[360px] overflow-y-auto pr-1">
                 {poolMatchups.map(m => {
-                  const isSelected = selectedPoolIds.includes(m.gameId);
+                  const poolId = String(m.gameId || m.id);
+                  const isSelected = selectedPoolIds.includes(poolId);
                   return (
                     <div
-                      key={m.gameId}
-                      onClick={() => toggleSelectPool(m.gameId)}
+                      key={poolId}
+                      onClick={() => toggleSelectPool(poolId)}
                       className={`p-3 rounded-lg border text-left cursor-pointer transition-colors flex items-center justify-between ${
                         isSelected
                           ? 'border-amber-500 bg-amber-500/10 text-white'

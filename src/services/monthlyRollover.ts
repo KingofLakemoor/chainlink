@@ -186,6 +186,24 @@ export function compareLeaderboardStanding(a: any, b: any): number {
   return String(a.id || a.userId).localeCompare(String(b.id || b.userId));
 }
 
+export interface ParticipantRecord {
+  id?: string;
+  userId: string;
+  username?: string;
+  name?: string;
+  displayName?: string;
+  image?: string;
+  wins: number;
+  losses: number;
+  pushes?: number;
+  stats?: { wins: number; losses: number; pushes: number };
+  totalDecisions: number;
+  winRate: number;
+  currentChain: number;
+  bestChain: number;
+  equippedCosmetics?: any;
+}
+
 export interface MonthlyParticipant {
   id: string;
   userId: string;
@@ -210,10 +228,256 @@ export interface MonthlyParticipant {
   rank?: number;
 }
 
+function formatChainLabel(chain: number): string {
+  const val = chain || 0;
+  return val < 0 ? `L${Math.abs(val)}` : `W${val}`;
+}
+
+/**
+ * Computes the exact UTC epoch millisecond timestamp for 00:00:00 on the 1st of the given
+ * year/month (0-indexed) in America/Los_Angeles timezone (matching the rollover cron schedule).
+ */
+export function getLosAngelesMonthStartMs(year: number, monthIndex0: number): number {
+  const guessUtc = Date.UTC(year, monthIndex0, 1, 8, 0, 0);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(guessUtc));
+
+  const getPart = (type: string) => Number(parts.find(p => p.type === type)?.value || 0);
+  const laAsUtc = Date.UTC(
+    getPart('year'),
+    getPart('month') - 1,
+    getPart('day'),
+    getPart('hour'),
+    getPart('minute'),
+    getPart('second')
+  );
+  const targetAsUtc = Date.UTC(year, monthIndex0, 1, 0, 0, 0);
+  return guessUtc + (targetAsUtc - laAsUtc);
+}
+
+/**
+ * Replays resolved picks within the given YYYY-MM month window (America/Los_Angeles)
+ * to compute each user's end-of-month active chain (currentChain) and longest win streak (bestChain).
+ */
+export async function computeMonthChainsFromPicks(
+  adminDb: FirebaseFirestore.Firestore,
+  monthKey: string
+): Promise<Map<string, { currentChain: number; bestChain: number }>> {
+  const result = new Map<string, { currentChain: number; bestChain: number }>();
+  if (!adminDb || typeof adminDb.collection !== 'function') return result;
+
+  const picksColl: any = adminDb.collection('picks');
+  if (!picksColl || typeof picksColl.where !== 'function') return result;
+
+  const parts = monthKey.split('-');
+  const year = parseInt(parts[0], 10);
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  if (isNaN(year) || isNaN(monthIdx) || monthIdx < 0 || monthIdx > 11) return result;
+
+  const monthStartMs = getLosAngelesMonthStartMs(year, monthIdx);
+  const nextYear = monthIdx === 11 ? year + 1 : year;
+  const nextMonthIdx = (monthIdx + 1) % 12;
+  const monthEndMs = getLosAngelesMonthStartMs(nextYear, nextMonthIdx);
+
+  try {
+    // Single-field range query on updatedAt avoids needing a composite Firestore index
+    const picksSnap = await picksColl
+      .where('updatedAt', '>=', monthStartMs)
+      .where('updatedAt', '<', monthEndMs)
+      .get();
+
+    if (!picksSnap || !Array.isArray(picksSnap.docs)) return result;
+
+    const picksByUser = new Map<string, any[]>();
+    for (const doc of picksSnap.docs) {
+      const p = doc.data();
+      if (!p || !p.userId) continue;
+      if (p.status !== 'WIN' && p.status !== 'LOSS' && p.status !== 'PUSH') continue;
+      const list = picksByUser.get(p.userId) || [];
+      list.push(p);
+      picksByUser.set(p.userId, list);
+    }
+
+    for (const [userId, userPicks] of picksByUser.entries()) {
+      userPicks.sort((a, b) => {
+        const timeA = a.updatedAt || a.createdAt || 0;
+        const timeB = b.updatedAt || b.createdAt || 0;
+        if (timeA !== timeB) return timeA - timeB;
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      });
+
+      let chain = 0;
+      let best = 0;
+      for (const p of userPicks) {
+        if (p.status === 'WIN') {
+          chain = chain < 0 ? 1 : chain + 1;
+          if (chain > best) best = chain;
+        } else if (p.status === 'LOSS') {
+          chain = chain > 0 ? -1 : (chain === 0 ? -1 : chain - 1);
+        }
+      }
+
+      result.set(userId, { currentChain: chain, bestChain: best });
+    }
+  } catch (err) {
+    console.warn(`Could not compute month chains from picks for ${monthKey}:`, err);
+  }
+
+  return result;
+}
+
+/**
+ * Fetches chain documents for the given userIds without hitting Firestore's 30-item `in` limit.
+ * Indexes by both `userId` field and `<uid>_current` document ID.
+ */
+async function fetchChainsForUsers(
+  adminDb: FirebaseFirestore.Firestore,
+  userIds: string[],
+  prefetchedChainsMap: Map<string, any> | null
+): Promise<Map<string, any>> {
+  if (prefetchedChainsMap) {
+    return prefetchedChainsMap;
+  }
+
+  const chainsMap = new Map<string, any>();
+  const chainsColl: any = adminDb.collection('chains');
+  if (!chainsColl || typeof chainsColl.where !== 'function' || userIds.length === 0) {
+    return chainsMap;
+  }
+
+  const chunkSize = 30;
+  for (let i = 0; i < userIds.length; i += chunkSize) {
+    const chunk = userIds.slice(i, i + chunkSize);
+    const chainsSnap = await chainsColl.where('userId', 'in', chunk).get();
+    chainsSnap.docs.forEach((d: any) => {
+      const data = d.data() || {};
+      const entry = { id: d.id, ref: d.ref, ...data };
+      if (data.userId) {
+        chainsMap.set(data.userId, entry);
+      }
+      if (d.id) {
+        chainsMap.set(d.id.replace(/_current$/, ''), entry);
+      }
+    });
+  }
+
+  return chainsMap;
+}
+
+function computeWinnersObject(participants: any[]) {
+  let topCurrentChain: any = null;
+  let topBestChain: any = null;
+  let topWins: any = null;
+  let topWinRate: any = null;
+
+  for (const p of participants) {
+    if (!topCurrentChain || compareCurrentChain(p, topCurrentChain) < 0) {
+      topCurrentChain = p;
+    }
+    if (!topBestChain || compareBestChain(p, topBestChain) < 0) {
+      topBestChain = p;
+    }
+    if (!topWins || compareMostWins(p, topWins) < 0) {
+      topWins = p;
+    }
+    if ((p.totalDecisions || 0) >= 10) {
+      if (!topWinRate || compareWinRate(p, topWinRate) < 0) {
+        topWinRate = p;
+      }
+    }
+  }
+
+  const winners = {
+    topCurrentChain: topCurrentChain ? {
+      userId: topCurrentChain.id || topCurrentChain.userId,
+      username: topCurrentChain.username,
+      name: topCurrentChain.name || topCurrentChain.username,
+      displayName: topCurrentChain.displayName || topCurrentChain.username || topCurrentChain.name,
+      image: topCurrentChain.image || '',
+      currentChain: topCurrentChain.currentChain || 0,
+      bestChain: topCurrentChain.bestChain || 0,
+      wins: topCurrentChain.wins || 0,
+      losses: topCurrentChain.losses || 0,
+      winRate: topCurrentChain.winRate || 0,
+      equippedCosmetics: topCurrentChain.equippedCosmetics || null,
+    } : null,
+    topBestChain: topBestChain ? {
+      userId: topBestChain.id || topBestChain.userId,
+      username: topBestChain.username,
+      name: topBestChain.name || topBestChain.username,
+      displayName: topBestChain.displayName || topBestChain.username || topBestChain.name,
+      image: topBestChain.image || '',
+      bestChain: topBestChain.bestChain || 0,
+      currentChain: topBestChain.currentChain || 0,
+      wins: topBestChain.wins || 0,
+      losses: topBestChain.losses || 0,
+      winRate: topBestChain.winRate || 0,
+      equippedCosmetics: topBestChain.equippedCosmetics || null,
+      tiebreakerNote: `Tiebreakers: ${topBestChain.wins || 0} Wins, ${(topBestChain.winRate || 0).toFixed(1)}% Win Rate, ${formatChainLabel(topBestChain.currentChain || 0)} Active Chain`,
+    } : null,
+    topWins: topWins ? {
+      userId: topWins.id || topWins.userId,
+      username: topWins.username,
+      name: topWins.name || topWins.username,
+      displayName: topWins.displayName || topWins.username || topWins.name,
+      image: topWins.image || '',
+      wins: topWins.wins || 0,
+      losses: topWins.losses || 0,
+      winRate: topWins.winRate || 0,
+      bestChain: topWins.bestChain || 0,
+      currentChain: topWins.currentChain || 0,
+      equippedCosmetics: topWins.equippedCosmetics || null,
+    } : null,
+    topWinRate: topWinRate ? {
+      userId: topWinRate.id || topWinRate.userId,
+      username: topWinRate.username,
+      name: topWinRate.name || topWinRate.username,
+      displayName: topWinRate.displayName || topWinRate.username || topWinRate.name,
+      image: topWinRate.image || '',
+      winRate: topWinRate.winRate || 0,
+      wins: topWinRate.wins || 0,
+      losses: topWinRate.losses || 0,
+      totalDecisions: topWinRate.totalDecisions || 0,
+      bestChain: topWinRate.bestChain || 0,
+      currentChain: topWinRate.currentChain || 0,
+      equippedCosmetics: topWinRate.equippedCosmetics || null,
+    } : null,
+  };
+
+  return { winners, topCurrentChain, topBestChain, topWins, topWinRate };
+}
+
 export async function executeRollover(adminDb: FirebaseFirestore.Firestore, monthKeyToArchive: string) {
   const parts = monthKeyToArchive.split('-');
   const dateObj = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, 15);
   const monthLabel = dateObj.toLocaleString('default', { month: 'long', year: 'numeric' });
+
+  // Pre-fetch all chains once when supported so we never hit Firestore's 30-item `in` limit
+  // and always match chain docs even if `userId` field is omitted on `<uid>_current` docs.
+  let prefetchedChainsMap: Map<string, any> | null = null;
+  const chainsColl: any = adminDb.collection('chains');
+  if (chainsColl && typeof chainsColl.get === 'function') {
+    const allChainsSnap = await chainsColl.get();
+    prefetchedChainsMap = new Map<string, any>();
+    allChainsSnap.docs.forEach((d: any) => {
+      const data = d.data() || {};
+      const entry = { id: d.id, ref: d.ref, ...data };
+      if (data.userId) {
+        prefetchedChainsMap!.set(data.userId, entry);
+      }
+      if (d.id) {
+        prefetchedChainsMap!.set(d.id.replace(/_current$/, ''), entry);
+      }
+    });
+  }
 
   // Phase 1: Collect all participants and their chains before resetting
   const participants: MonthlyParticipant[] = [];
@@ -239,9 +503,7 @@ export async function executeRollover(adminDb: FirebaseFirestore.Firestore, mont
     lastDoc = usersSnap.docs[usersSnap.docs.length - 1];
 
     const userIds = usersSnap.docs.map(d => d.id);
-    const chainsSnap = await adminDb.collection('chains').where('userId', 'in', userIds).get();
-    const chainsMap = new Map();
-    chainsSnap.docs.forEach(d => chainsMap.set(d.data().userId, { id: d.id, ref: d.ref, ...d.data() }));
+    const chainsMap = await fetchChainsForUsers(adminDb, userIds, prefetchedChainsMap);
 
     for (const doc of usersSnap.docs) {
       const data = doc.data();
@@ -281,28 +543,28 @@ export async function executeRollover(adminDb: FirebaseFirestore.Firestore, mont
     }
   }
 
-  // Phase 2: Compute cemented winners with full tiebreaker support
-  let topCurrentChain: MonthlyParticipant | null = null;
-  let topBestChain: MonthlyParticipant | null = null;
-  let topWins: MonthlyParticipant | null = null;
-  let topWinRate: MonthlyParticipant | null = null;
-
-  for (const p of participants) {
-    if (!topCurrentChain || compareCurrentChain(p, topCurrentChain) < 0) {
-      topCurrentChain = p;
-    }
-    if (!topBestChain || compareBestChain(p, topBestChain) < 0) {
-      topBestChain = p;
-    }
-    if (!topWins || compareMostWins(p, topWins) < 0) {
-      topWins = p;
-    }
-    if (p.totalDecisions >= 10) {
-      if (!topWinRate || compareWinRate(p, topWinRate) < 0) {
-        topWinRate = p;
+  // Safeguard: If any active participant (wins + losses > 0) has currentChain === 0,
+  // recover their exact end-of-month chain from resolved picks in the month.
+  const needsChainRecovery = participants.some(p => p.totalDecisions > 0 && p.currentChain === 0);
+  if (needsChainRecovery) {
+    const picksChains = await computeMonthChainsFromPicks(adminDb, monthKeyToArchive);
+    for (const p of participants) {
+      if (p.totalDecisions > 0 && p.currentChain === 0) {
+        const recovered = picksChains.get(p.id);
+        if (recovered && recovered.currentChain !== 0) {
+          p.currentChain = recovered.currentChain;
+          if (p.bestChain === 0 && recovered.bestChain > 0) {
+            p.bestChain = recovered.bestChain;
+            p.allTimeBest = Math.max(p.allTimeBest, p.bestChain);
+            p.chainAllTimeBest = Math.max(p.chainAllTimeBest, p.bestChain);
+          }
+        }
       }
     }
   }
+
+  // Phase 2: Compute cemented winners with full tiebreaker support
+  const { winners, topCurrentChain, topBestChain, topWins, topWinRate } = computeWinnersObject(participants);
 
   // Sort overall standings for leaderboard snapshot and assign 1-based ranks
   const sortedStandings = [...participants].sort(compareLeaderboardStanding);
@@ -331,62 +593,7 @@ export async function executeRollover(adminDb: FirebaseFirestore.Firestore, mont
     totalLosses,
     totalPushes,
     globalWinRate: Number(globalWinRate.toFixed(1)),
-    winners: {
-      topCurrentChain: topCurrentChain ? {
-        userId: topCurrentChain.id,
-        username: topCurrentChain.username,
-        name: topCurrentChain.name,
-        displayName: topCurrentChain.displayName || topCurrentChain.username || topCurrentChain.name,
-        image: topCurrentChain.image,
-        currentChain: topCurrentChain.currentChain,
-        bestChain: topCurrentChain.bestChain,
-        wins: topCurrentChain.wins,
-        losses: topCurrentChain.losses,
-        winRate: topCurrentChain.winRate,
-        equippedCosmetics: topCurrentChain.equippedCosmetics || null
-      } : null,
-      topBestChain: topBestChain ? {
-        userId: topBestChain.id,
-        username: topBestChain.username,
-        name: topBestChain.name,
-        displayName: topBestChain.displayName || topBestChain.username || topBestChain.name,
-        image: topBestChain.image,
-        bestChain: topBestChain.bestChain,
-        currentChain: topBestChain.currentChain,
-        wins: topBestChain.wins,
-        losses: topBestChain.losses,
-        winRate: topBestChain.winRate,
-        equippedCosmetics: topBestChain.equippedCosmetics || null,
-        tiebreakerNote: `Tiebreakers: ${topBestChain.wins} Wins, ${topBestChain.winRate.toFixed(1)}% Win Rate, W${topBestChain.currentChain} Active Chain`
-      } : null,
-      topWins: topWins ? {
-        userId: topWins.id,
-        username: topWins.username,
-        name: topWins.name,
-        displayName: topWins.displayName || topWins.username || topWins.name,
-        image: topWins.image,
-        wins: topWins.wins,
-        losses: topWins.losses,
-        winRate: topWins.winRate,
-        bestChain: topWins.bestChain,
-        currentChain: topWins.currentChain,
-        equippedCosmetics: topWins.equippedCosmetics || null
-      } : null,
-      topWinRate: topWinRate ? {
-        userId: topWinRate.id,
-        username: topWinRate.username,
-        name: topWinRate.name,
-        displayName: topWinRate.displayName || topWinRate.username || topWinRate.name,
-        image: topWinRate.image,
-        winRate: topWinRate.winRate,
-        wins: topWinRate.wins,
-        losses: topWinRate.losses,
-        totalDecisions: topWinRate.totalDecisions,
-        bestChain: topWinRate.bestChain,
-        currentChain: topWinRate.currentChain,
-        equippedCosmetics: topWinRate.equippedCosmetics || null
-      } : null,
-    },
+    winners,
     rankings: standingsToSave.map((p, idx) => ({
       rank: idx + 1,
       id: p.id,
@@ -467,7 +674,7 @@ export async function executeRollover(adminDb: FirebaseFirestore.Firestore, mont
   // Phase 5: Create announcement notification
   const lines: string[] = [];
   if (topCurrentChain) {
-    lines.push(`🔥 Longest Active Chain: ${topCurrentChain.username} (${topCurrentChain.currentChain < 0 ? 'L' + Math.abs(topCurrentChain.currentChain) : 'W' + topCurrentChain.currentChain})`);
+    lines.push(`🔥 Longest Active Chain: ${topCurrentChain.username} (${formatChainLabel(topCurrentChain.currentChain)})`);
   }
   if (topBestChain) {
     lines.push(`🏆 Best Monthly Chain: ${topBestChain.username} (W${topBestChain.bestChain})`);
@@ -497,12 +704,99 @@ export async function executeRollover(adminDb: FirebaseFirestore.Firestore, mont
 /**
  * Retrieves a cemented monthly snapshot from Firestore.
  * If not yet created (e.g. from an earlier rollover), reconstructs it from users' historicalStats.
+ * Also repairs snapshots where active participants are missing their end-of-month currentChain.
  */
 export async function getOrBuildMonthlySnapshot(adminDb: FirebaseFirestore.Firestore, monthKey: string) {
   try {
     const snap = await adminDb.collection('monthlyResults').doc(monthKey).get();
     if (snap.exists) {
-      return snap.data();
+      const existing: any = snap.data();
+      const rankings = Array.isArray(existing?.rankings) ? existing.rankings : [];
+      const activeRankings = rankings.filter((r: any) => {
+        const decisions = r.totalDecisions ?? ((r.stats?.wins || 0) + (r.stats?.losses || 0));
+        return decisions > 0;
+      });
+      // Since every resolved win sets chain >= 1 and every loss sets chain <= -1,
+      // having all active participants at currentChain === 0 means end-of-month chains were not captured.
+      const allActiveZeroChain = activeRankings.length > 0 && activeRankings.every((r: any) => !r.currentChain || r.currentChain === 0);
+
+      if (!allActiveZeroChain) {
+        return existing;
+      }
+
+      const picksChains = await computeMonthChainsFromPicks(adminDb, monthKey);
+      let recoveredCount = 0;
+
+      const repairedParticipants = rankings.map((r: any) => {
+        const uid = r.id || r.userId;
+        const wins = r.stats?.wins ?? r.wins ?? 0;
+        const losses = r.stats?.losses ?? r.losses ?? 0;
+        const pushes = r.stats?.pushes ?? r.pushes ?? 0;
+        const totalDecisions = r.totalDecisions ?? (wins + losses);
+        const winRate = r.winRate !== undefined ? r.winRate : (totalDecisions > 0 ? (wins / totalDecisions) * 100 : 0);
+        const recovered = picksChains.get(uid);
+
+        let currentChain = r.currentChain || 0;
+        let bestChain = r.bestChain || 0;
+        if (currentChain === 0 && recovered && recovered.currentChain !== 0) {
+          currentChain = recovered.currentChain;
+          recoveredCount++;
+        }
+        if (bestChain === 0 && recovered && recovered.bestChain > 0) {
+          bestChain = recovered.bestChain;
+        }
+
+        return {
+          ...r,
+          id: uid,
+          userId: uid,
+          wins,
+          losses,
+          pushes,
+          stats: { wins, losses, pushes },
+          totalDecisions,
+          winRate,
+          currentChain,
+          bestChain,
+        };
+      });
+
+      if (recoveredCount > 0) {
+        const { winners } = computeWinnersObject(repairedParticipants);
+        const sorted = [...repairedParticipants].sort(compareLeaderboardStanding);
+        const repairedSnapshot = {
+          ...existing,
+          winners,
+          rankings: sorted.map((p, idx) => ({
+            rank: idx + 1,
+            id: p.id,
+            userId: p.userId,
+            username: p.username,
+            name: p.name,
+            displayName: p.displayName || p.username,
+            image: p.image || '',
+            stats: p.stats,
+            currentChain: p.currentChain,
+            bestChain: p.bestChain,
+            winRate: p.winRate,
+            totalDecisions: p.totalDecisions,
+            equippedCosmetics: p.equippedCosmetics || null,
+          })),
+        };
+
+        try {
+          const monthlyResultDoc = adminDb.collection('monthlyResults').doc(monthKey);
+          if (monthlyResultDoc && typeof monthlyResultDoc.set === 'function') {
+            await monthlyResultDoc.set(repairedSnapshot);
+          }
+        } catch (err) {
+          console.warn(`Could not persist repaired monthlyResults/${monthKey}:`, err);
+        }
+
+        return repairedSnapshot;
+      }
+
+      return existing;
     }
   } catch (err) {
     console.warn(`Could not fetch monthlyResults/${monthKey}:`, err);
@@ -551,28 +845,25 @@ export async function getOrBuildMonthlySnapshot(adminDb: FirebaseFirestore.Fires
     return null;
   }
 
-  // Evaluate winners with tiebreaker support
-  let topCurrentChain: any = null;
-  let topBestChain: any = null;
-  let topWins: any = null;
-  let topWinRate: any = null;
-
-  for (const p of historicalParticipants) {
-    if (!topCurrentChain || compareCurrentChain(p, topCurrentChain) < 0) {
-      topCurrentChain = p;
-    }
-    if (!topBestChain || compareBestChain(p, topBestChain) < 0) {
-      topBestChain = p;
-    }
-    if (!topWins || compareMostWins(p, topWins) < 0) {
-      topWins = p;
-    }
-    if (p.totalDecisions >= 10) {
-      if (!topWinRate || compareWinRate(p, topWinRate) < 0) {
-        topWinRate = p;
+  // Backfill missing endOfMonthChain from resolved picks for active participants
+  const needsPicksBackfill = historicalParticipants.some(p => p.totalDecisions > 0 && p.currentChain === 0);
+  if (needsPicksBackfill) {
+    const picksChains = await computeMonthChainsFromPicks(adminDb, monthKey);
+    for (const p of historicalParticipants) {
+      if (p.totalDecisions > 0 && p.currentChain === 0) {
+        const recovered = picksChains.get(p.id);
+        if (recovered && recovered.currentChain !== 0) {
+          p.currentChain = recovered.currentChain;
+          if (p.bestChain === 0 && recovered.bestChain > 0) {
+            p.bestChain = recovered.bestChain;
+          }
+        }
       }
     }
   }
+
+  // Evaluate winners with tiebreaker support
+  const { winners } = computeWinnersObject(historicalParticipants);
 
   const sorted = [...historicalParticipants].sort(compareLeaderboardStanding);
   const totalWins = historicalParticipants.reduce((sum, p) => sum + p.wins, 0);
@@ -590,53 +881,7 @@ export async function getOrBuildMonthlySnapshot(adminDb: FirebaseFirestore.Fires
     totalLosses,
     totalPushes,
     globalWinRate: Number(globalWinRate.toFixed(1)),
-    winners: {
-      topCurrentChain: topCurrentChain ? {
-        userId: topCurrentChain.id,
-        username: topCurrentChain.username,
-        image: topCurrentChain.image,
-        currentChain: topCurrentChain.currentChain,
-        bestChain: topCurrentChain.bestChain,
-        wins: topCurrentChain.wins,
-        losses: topCurrentChain.losses,
-        winRate: topCurrentChain.winRate,
-        equippedCosmetics: topCurrentChain.equippedCosmetics || null
-      } : null,
-      topBestChain: topBestChain ? {
-        userId: topBestChain.id,
-        username: topBestChain.username,
-        image: topBestChain.image,
-        bestChain: topBestChain.bestChain,
-        currentChain: topBestChain.currentChain,
-        wins: topBestChain.wins,
-        losses: topBestChain.losses,
-        winRate: topBestChain.winRate,
-        equippedCosmetics: topBestChain.equippedCosmetics || null
-      } : null,
-      topWins: topWins ? {
-        userId: topWins.id,
-        username: topWins.username,
-        image: topWins.image,
-        wins: topWins.wins,
-        losses: topWins.losses,
-        winRate: topWins.winRate,
-        bestChain: topWins.bestChain,
-        currentChain: topWins.currentChain,
-        equippedCosmetics: topWins.equippedCosmetics || null
-      } : null,
-      topWinRate: topWinRate ? {
-        userId: topWinRate.id,
-        username: topWinRate.username,
-        image: topWinRate.image,
-        winRate: topWinRate.winRate,
-        wins: topWinRate.wins,
-        losses: topWinRate.losses,
-        totalDecisions: topWinRate.totalDecisions,
-        bestChain: topWinRate.bestChain,
-        currentChain: topWinRate.currentChain,
-        equippedCosmetics: topWinRate.equippedCosmetics || null
-      } : null,
-    },
+    winners,
     rankings: sorted.map((p, idx) => ({
       rank: idx + 1,
       id: p.id,

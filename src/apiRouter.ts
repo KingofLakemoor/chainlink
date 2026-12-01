@@ -4941,6 +4941,10 @@ apiRouter.post("/admin/monthly-rollover", validateAdmin, async (req, res) => {
     }
 
     const snapshot = await executeRollover(adminDb!, monthKey);
+    chainsCache = null;
+    chainsCacheTime = 0;
+    publicUsersCache = null;
+    publicUsersCacheTime = 0;
     res.json({ success: true, message: `Monthly rollover for ${monthKey} completed successfully.`, result: snapshot });
   } catch (error: any) {
     console.error("Monthly rollover error:", error);

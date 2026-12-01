@@ -27,6 +27,7 @@ import { ErrorBoundaryWrapper } from './components/ErrorBoundary';
 import { VersionChecker } from './components/VersionChecker';
 import { ProfileSettingsModal } from './components/profile/ProfileSettingsModal';
 import { Club602Avatar } from './components/club602';
+import { DiscordInviteCard } from './components/DiscordInviteCard';
 
 const Sidebar = React.memo(function Sidebar({ open, setOpen }: { open: boolean, setOpen: (open: boolean) => void }) {
   const { user, profile } = useAuth();
@@ -216,11 +217,10 @@ const Sidebar = React.memo(function Sidebar({ open, setOpen }: { open: boolean, 
       </div>
 
       <div className="p-4 mt-auto border-t border-[#27272a] space-y-2">
-        <Button variant="ghost" asChild className="w-full justify-start text-[#5865F2] hover:text-[#5865F2] hover:bg-[#5865F2]/10">
-          <a href="https://discord.gg/xUyEhaV9TH" target="_blank" rel="noopener noreferrer">
-            <FaDiscord className="w-4 h-4 mr-2" /> Join Discord
-          </a>
-        </Button>
+        <DiscordInviteCard
+          inviteUrl="https://discord.gg/ScyRwdMJNd"
+          fallbackName="ChainLink"
+        />
         {isInstallable && (
           <Button variant="outline" onClick={promptInstall} className="w-full justify-start bg-cyan-950/30 text-cyan-400 border-cyan-900/50 hover:bg-cyan-900/50 hover:text-cyan-300">
             <Download className="w-4 h-4 mr-2" /> Install App

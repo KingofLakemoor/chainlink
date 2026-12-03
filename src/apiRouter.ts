@@ -26,6 +26,7 @@ import {
   parseEquibaseItems,
   EQUIBASE_ACTOR_ID
 } from './services/apifyHorseRacingService.js';
+import { purgeStaleUnpickedMatchups } from './services/matchupCleanupService.js';
 import { isMatchupLocked, getMatchupStartTime } from './utils/matchupUtils.js';
 import { isBracketLocked } from './utils/bracketUtils.js';
 import Stripe from 'stripe';
@@ -3552,6 +3553,31 @@ apiRouter.post("/admin/horse-racing/sync-manual", validateAdminOrApiKey, async (
     });
   } catch (e: any) {
     console.error("Manual horse racing sync error:", e);
+    return res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+apiRouter.post("/admin/matchups/purge-stale", validateAdminOrApiKey, async (req, res) => {
+  if (!adminDb) return res.status(500).json({ success: false, error: "adminDb not configured" });
+  try {
+    const { league, gracePeriodMs, horseGracePeriodMs, dryRun } = req.body || {};
+    const result = await purgeStaleUnpickedMatchups(adminDb, {
+      league: league && league !== 'All' ? String(league) : undefined,
+      gracePeriodMs: typeof gracePeriodMs === 'number' ? gracePeriodMs : undefined,
+      horseGracePeriodMs: typeof horseGracePeriodMs === 'number' ? horseGracePeriodMs : undefined,
+      dryRun: Boolean(dryRun),
+    });
+
+    if (!dryRun && result.purgedCount > 0) {
+      invalidateMatchupCaches();
+    }
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (e: any) {
+    console.error("Purge stale matchups error:", e);
     return res.status(500).json({ success: false, error: e.message });
   }
 });

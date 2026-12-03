@@ -7,6 +7,7 @@ import { getCurrentFootballWeek } from './gridironIngestion.js';
 import { getActiveLeagues } from './leagueService.js';
 import { getMatchupStartTime } from '../utils/matchupUtils.js';
 import { runDailyHorseRacingScheduleSync, purgeUnpickedHorseMatchups } from './apifyHorseRacingService.js';
+import { purgeStaleUnpickedMatchups } from './matchupCleanupService.js';
 
 let syncTimeout: NodeJS.Timeout | null = null;
 let loopCount = 0;
@@ -221,8 +222,14 @@ export function startAutoSyncJob() {
         logServerError('AutoSync Gridiron Grading', e);
       }
 
-      // Auto-archive ended Pick'em campaigns whose retention period has expired
+      // Auto-archive ended Pick'em campaigns whose retention period has expired & purge stale unpicked matchups across all leagues
       if (isFullSync) {
+        try {
+          await purgeStaleUnpickedMatchups(adminDb, { now: nowMs });
+        } catch (purgeErr: any) {
+          console.warn(`[AutoSync] Error during stale unpicked matchup purge:`, purgeErr?.message || purgeErr);
+        }
+
         try {
           const endedCampsSnap = await adminDb.collection('pickemCampaigns')
             .where('isEnded', '==', true)

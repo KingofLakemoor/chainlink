@@ -30,6 +30,7 @@ export default function MatchupsAdminHub() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [horseSyncing, setHorseSyncing] = useState(false);
+  const [purgingStale, setPurgingStale] = useState(false);
   const [leagueFilter, setLeagueFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [activeFilter, setActiveFilter] = useState('ACTIVE');
@@ -257,6 +258,42 @@ export default function MatchupsAdminHub() {
       alert("Horse Racing Sync failed: " + e.message);
     } finally {
       setHorseSyncing(false);
+    }
+  };
+
+  const handlePurgeStale = async () => {
+    const scopeLabel = leagueFilter !== 'All' ? `${leagueFilter} ` : '';
+    if (!confirm(`Purge all past ${scopeLabel}matchups (still scheduled or abandoned) that have zero picks and no active contest references?`)) {
+      return;
+    }
+    setPurgingStale(true);
+    try {
+      const token = await user?.getIdToken();
+      const res = await fetch('/api/admin/matchups/purge-stale', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          league: leagueFilter !== 'All' ? leagueFilter : undefined
+        })
+      });
+      const resultData = await res.json();
+      if (res.ok && resultData.success) {
+        const breakdown = resultData.purgedByLeague && Object.keys(resultData.purgedByLeague).length > 0
+          ? '\n' + Object.entries(resultData.purgedByLeague).map(([lg, cnt]) => `${lg}: ${cnt}`).join(', ')
+          : '';
+        alert(`Purge Complete! Removed ${resultData.purgedCount ?? 0} past unpicked matchup(s).${breakdown}`);
+        await fetchMatchupsData();
+      } else {
+        alert("Purge failed: " + (resultData.error || "Unknown error"));
+      }
+    } catch (e: any) {
+      console.error(e);
+      alert("Purge failed: " + e.message);
+    } finally {
+      setPurgingStale(false);
     }
   };
 
@@ -726,6 +763,16 @@ export default function MatchupsAdminHub() {
               >
                 <RefreshCw className={`w-3.5 h-3.5 mr-2 ${horseSyncing ? 'animate-spin' : ''}`} />
                 {horseSyncing ? "Syncing Horses..." : "Sync Horse Racing"}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handlePurgeStale}
+                disabled={purgingStale}
+                className="text-red-400 border-red-800/80 hover:bg-red-900/30 text-xs"
+                title="Remove past scheduled or abandoned matchups with zero picks"
+              >
+                <Trash2 className={`w-3.5 h-3.5 mr-2 ${purgingStale ? 'animate-pulse' : ''}`} />
+                {purgingStale ? "Purging..." : "Purge Past Unpicked"}
               </Button>
               <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-lg select-none hover:border-zinc-700">
                 <input

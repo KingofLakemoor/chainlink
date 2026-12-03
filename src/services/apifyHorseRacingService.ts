@@ -6,6 +6,7 @@
 import { gradeMatchups } from './grader.js';
 import { syncMatchupsToPickemAndGrade } from './scheduleProcessor.js';
 import { gradeLink4Matchups } from './link4Grader.js';
+import { purgeStaleUnpickedMatchups } from './matchupCleanupService.js';
 import cron from 'node-cron';
 
 export const EQUIBASE_ACTOR_ID = 'jungle_synthesizer~equibase-us-horse-racing-scraper';
@@ -1073,68 +1074,22 @@ export async function syncEquibaseRacesToMatchups(db: any, cards: EquibaseRaceCa
 }
 
 /**
- * Purges (marks inactive and abandoned) horse racing matchups whose post time has arrived or passed if no user picks exist.
+ * Purges (deletes) past horse racing matchups (both active and inactive) whose post time
+ * has arrived or passed if no user picks or active contest references exist.
  */
 export async function purgeUnpickedHorseMatchups(db: any, now: number = Date.now()): Promise<{
   purgedCount: number;
   purgedGameIds: string[];
 }> {
-  if (!db) return { purgedCount: 0, purgedGameIds: [] };
-
-  try {
-    const horseMatchupsSnap = await db.collection('matchups')
-      .where('league', '==', 'HORSE_RACING')
-      .where('active', '==', true)
-      .get();
-
-    const purgedGameIds: string[] = [];
-
-    for (const doc of horseMatchupsSnap.docs) {
-      const data = doc.data();
-      const startTime = parseRacePostTime(data.startTime);
-
-      if (startTime > 0 && now >= startTime) {
-        const gameId = data.gameId || doc.id;
-
-        // Check if picks exist in main game 'picks' or 'pickemPicks'
-        let hasPicks = false;
-
-        const mainPicksSnap = await db.collection('picks')
-          .where('gameId', '==', gameId)
-          .limit(1)
-          .get();
-
-        if (!mainPicksSnap.empty) {
-          hasPicks = true;
-        } else {
-          const pickemPicksSnap = await db.collection('pickemPicks')
-            .where('matchupId', '==', gameId)
-            .limit(1)
-            .get();
-          if (!pickemPicksSnap.empty) {
-            hasPicks = true;
-          }
-        }
-
-        if (!hasPicks) {
-          await doc.ref.update({
-            active: false,
-            abandoned: true,
-            updatedAt: now
-          });
-          purgedGameIds.push(gameId);
-        }
-      }
-    }
-
-    return {
-      purgedCount: purgedGameIds.length,
-      purgedGameIds
-    };
-  } catch (e) {
-    console.error('Error purging unpicked horse matchups:', e);
-    return { purgedCount: 0, purgedGameIds: [] };
-  }
+  const result = await purgeStaleUnpickedMatchups(db, {
+    now,
+    league: 'HORSE_RACING',
+    horseGracePeriodMs: 0,
+  });
+  return {
+    purgedCount: result.purgedCount,
+    purgedGameIds: result.purgedGameIds,
+  };
 }
 
 /**

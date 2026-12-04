@@ -115,6 +115,10 @@ export default function AdminPicksPage() {
         audience: 'USER',
         targetUserId: row.userId,
         status: 'PENDING',
+        data: {
+          url: '/',
+          type: 'PICK_DELETED',
+        },
         scheduledTime: Date.now(),
         createdAt: Date.now()
       });

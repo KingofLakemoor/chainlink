@@ -1,9 +1,11 @@
 import { useToast } from '../components/ui/Toast';
 import { useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth-context';
 import { getMessaging, getToken, onMessage } from 'firebase/messaging';
 import { app, db } from '../lib/firebase';
 import { doc, updateDoc, arrayUnion } from 'firebase/firestore';
+import { normalizeNotificationUrl, resolveNotificationUrl } from '../utils/notificationUrls';
 
 export async function requestNotificationPermission(userUid: string, profile: any) {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -71,7 +73,25 @@ export async function requestNotificationPermission(userUid: string, profile: an
 export function useNotifications() {
   const { addToast } = useToast();
   const { user, profile } = useAuth();
+  const navigate = useNavigate();
   const setupDone = useRef(false);
+
+  // Listen for navigation requests sent by the service worker when a notification is clicked
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'NOTIFICATION_NAVIGATE' && typeof event.data.url === 'string') {
+        const target = normalizeNotificationUrl(event.data.url);
+        navigate(target);
+      }
+    };
+
+    navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
+    };
+  }, [navigate]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -84,6 +104,8 @@ export function useNotifications() {
     if (!user || !profile || setupDone.current) return;
 
     if (profile.notificationsEnabled === false) return;
+
+    let unsubscribe: (() => void) | undefined;
 
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window) {
       const setupNotifications = async () => {
@@ -131,13 +153,15 @@ export function useNotifications() {
             }
           }
 
-          const unsubscribe = onMessage(messaging, (payload) => {
-            if (payload.notification) {
-               addToast({
-                 title: payload.notification.title || payload.data?.title || "ChainLink Update",
-                 body: payload.notification.body || '',
-                 url: payload.data?.url || '/'
-               });
+          unsubscribe = onMessage(messaging, (payload) => {
+            const title = payload.notification?.title || payload.data?.title;
+            const body = payload.notification?.body || payload.data?.body || '';
+            if (title || body) {
+              addToast({
+                title: title || "ChainLink Update",
+                body,
+                url: resolveNotificationUrl(payload)
+              });
             }
           });
 
@@ -150,5 +174,12 @@ export function useNotifications() {
 
       setupNotifications();
     }
-  }, [user, profile]);
+
+    return () => {
+      if (unsubscribe) {
+        unsubscribe();
+        setupDone.current = false;
+      }
+    };
+  }, [user, profile, addToast]);
 }

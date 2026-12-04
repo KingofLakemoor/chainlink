@@ -689,9 +689,9 @@ function GlobalEffects() {
 export default function App() {
   return (
     <AuthProvider>
-      <ToastProvider>
       <ErrorBoundaryWrapper>
       <BrowserRouter>
+        <ToastProvider>
         <GlobalEffects />
         <React.Suspense fallback={<div className="flex items-center justify-center h-screen text-zinc-500">Loading...</div>}>
         <Routes>
@@ -718,9 +718,9 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </React.Suspense>
+        </ToastProvider>
       </BrowserRouter>
       </ErrorBoundaryWrapper>
-          </ToastProvider>
     </AuthProvider>
   );
 }

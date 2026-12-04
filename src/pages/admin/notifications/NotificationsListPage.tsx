@@ -5,8 +5,9 @@ import {
 import { db } from '../../../lib/firebase';
 import { Button } from '../../../components/ui/button';
 import {
-  Search, Edit, Trash2, Plus, Bell, Send, Clock, Filter, RefreshCw, X, User, CheckCircle2, AlertCircle, Users
+  Search, Edit, Trash2, Plus, Bell, Send, Clock, Filter, RefreshCw, X, User, CheckCircle2, AlertCircle, Users, Link2
 } from 'lucide-react';
+import { normalizeNotificationUrl, resolveNotificationUrl } from '../../../utils/notificationUrls';
 
 export default function NotificationsListPage() {
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -26,6 +27,7 @@ export default function NotificationsListPage() {
   const [formData, setFormData] = useState({
     title: '',
     body: '',
+    url: '/',
     audience: 'GLOBAL',
     status: 'PENDING',
     scheduledTimeStr: new Date().toISOString().slice(0, 16),
@@ -135,6 +137,7 @@ export default function NotificationsListPage() {
     setFormData({
       title: '',
       body: '',
+      url: '/',
       audience: 'GLOBAL',
       status: 'PENDING',
       scheduledTimeStr: new Date().toISOString().slice(0, 16),
@@ -158,7 +161,8 @@ export default function NotificationsListPage() {
 
     setFormData({
       title: notif.title || '',
-      body: notif.body || '',
+      body: notif.body || notif.message || '',
+      url: resolveNotificationUrl(notif),
       audience: notif.audience || 'GLOBAL',
       status: notif.status || 'PENDING',
       scheduledTimeStr: formattedDate,
@@ -198,6 +202,7 @@ export default function NotificationsListPage() {
     setIsSubmitting(true);
     try {
       const scheduledTimeMs = new Date(formData.scheduledTimeStr).getTime();
+      const normalizedUrl = normalizeNotificationUrl(formData.url);
       const payload: any = {
         title: formData.title.trim(),
         body: formData.body.trim(),
@@ -205,6 +210,10 @@ export default function NotificationsListPage() {
         status: formData.status,
         scheduledTime: scheduledTimeMs,
         targetUserId: formData.audience === 'USER' ? selectedTargetUser.id : null,
+        data: {
+          ...(editingNotif?.data || {}),
+          url: normalizedUrl,
+        },
       };
 
       if (editingNotif) {
@@ -368,6 +377,7 @@ export default function NotificationsListPage() {
                   <th className="px-4 py-3 font-medium">Actions</th>
                   <th className="px-4 py-3 font-medium">Title</th>
                   <th className="px-4 py-3 font-medium">Body</th>
+                  <th className="px-4 py-3 font-medium">Destination</th>
                   <th className="px-4 py-3 font-medium">Audience / Target</th>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="px-4 py-3 font-medium">Scheduled Time</th>
@@ -397,8 +407,14 @@ export default function NotificationsListPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3 font-semibold text-zinc-100">{notif.title}</td>
-                    <td className="px-4 py-3 text-zinc-400 max-w-xs truncate" title={notif.body}>
-                      {notif.body}
+                    <td className="px-4 py-3 text-zinc-400 max-w-xs truncate" title={notif.body || notif.message}>
+                      {notif.body || notif.message}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-300">
+                        <Link2 className="w-3 h-3 text-zinc-500" />
+                        {resolveNotificationUrl(notif)}
+                      </span>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
@@ -473,6 +489,42 @@ export default function NotificationsListPage() {
                   placeholder="e.g. Log in today to claim your 500 links reward."
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-zinc-700 resize-none"
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase text-zinc-400">Click Destination Path</label>
+                <input
+                  type="text"
+                  value={formData.url}
+                  onChange={e => setFormData({ ...formData, url: e.target.value })}
+                  placeholder="/ or /pickem/campaign-id"
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-sm font-mono text-zinc-100 focus:outline-none focus:border-zinc-700"
+                />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {[
+                    { label: 'Play', path: '/' },
+                    { label: "Pick'em", path: '/pickem' },
+                    { label: 'Gridiron 3x3', path: '/gridiron-3x3' },
+                    { label: 'Leaderboards', path: '/leaderboards' },
+                    { label: 'Link4', path: '/link4' },
+                    { label: 'Turf', path: '/turf' },
+                    { label: 'Brackets', path: '/brackets' },
+                    { label: 'Shop', path: '/shop' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.path}
+                      type="button"
+                      onClick={() => setFormData({ ...formData, url: preset.path })}
+                      className={`px-2 py-0.5 rounded text-[11px] border transition-colors ${
+                        formData.url === preset.path
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">

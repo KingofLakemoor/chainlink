@@ -3927,6 +3927,10 @@ apiRouter.post("/shop/buy-merch", async (req, res) => {
         body: `User ${profile.username || uid} ordered ${item.name}.`,
         audience: 'ADMIN',
         status: 'PENDING',
+        data: {
+          url: '/admin/logs/orders',
+          type: 'MERCH_ORDER',
+        },
         scheduledTime: Date.now(),
         createdAt: Date.now()
       });

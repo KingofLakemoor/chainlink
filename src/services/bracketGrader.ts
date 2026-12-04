@@ -1,4 +1,5 @@
 import * as firebaseAdmin from '../lib/firebase-admin.js';
+import { NOTIFICATION_URLS } from '../utils/notificationUrls.js';
 
 let getAdminDb = () => firebaseAdmin.adminDb;
 export function setAdminDbMock(mock: any) { getAdminDb = () => mock; }
@@ -364,6 +365,11 @@ async function payoutBracket(bracketId: string, bracket: any, currentResults: an
                         audience: 'USER',
                         targetUserId: item.uid,
                         status: 'PENDING',
+                        data: {
+                          url: NOTIFICATION_URLS.bracket(bracketId),
+                          type: 'BRACKET_WIN',
+                          bracketId,
+                        },
                         scheduledTime: Date.now(),
                         createdAt: Date.now()
                       });

@@ -1,4 +1,5 @@
 import { adminDb, adminMessaging } from '../lib/firebase-admin.js';
+import { resolveNotificationUrl } from '../utils/notificationUrls.js';
 
 export function startNotificationListener() {
   if (!adminDb || !adminMessaging) {
@@ -100,13 +101,17 @@ async function processSingleNotification(notifId: string, notifData: any) {
       const rawData = notifData.data || {};
       const safeData: Record<string, string> = {};
       for (const key of Object.keys(rawData)) {
-          safeData[key] = String(rawData[key]);
+          if (rawData[key] !== undefined && rawData[key] !== null) {
+            safeData[key] = String(rawData[key]);
+          }
       }
+      const resolvedUrl = resolveNotificationUrl(notifData);
       const messagePayload = {
         data: {
           ...safeData,
+          url: resolvedUrl,
           title: String(notifData.title || ''),
-          body: String(notifData.body || '')
+          body: String(notifData.body || notifData.message || '')
         }
       };
       

@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useNavigate } from 'react-router-dom';
 import { X } from 'lucide-react';
+import { normalizeNotificationUrl } from '../../utils/notificationUrls';
 
 interface Toast {
   id: string;
@@ -18,14 +20,14 @@ const ToastContext = createContext<ToastContextType | undefined>(undefined);
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const addToast = (toast: Omit<Toast, 'id'>) => {
+  const addToast = useCallback((toast: Omit<Toast, 'id'>) => {
     const id = Math.random().toString(36).substr(2, 9);
     setToasts((prev) => [...prev, { ...toast, id }]);
-  };
+  }, []);
 
-  const removeToast = (id: string) => {
+  const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  }, []);
 
   return (
     <ToastContext.Provider value={{ addToast }}>
@@ -42,6 +44,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 }
 
 function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) => void }) {
+  const navigate = useNavigate();
+
   useEffect(() => {
     const timer = setTimeout(() => {
       onRemove(toast.id);
@@ -53,7 +57,10 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) =
     <div
       className="bg-[#18181B] border border-zinc-800 shadow-xl rounded-lg p-4 w-80 relative cursor-pointer transition-all duration-300 animate-in fade-in slide-in-from-top-2"
       onClick={() => {
-        if (toast.url) window.location.href = toast.url;
+        onRemove(toast.id);
+        if (toast.url) {
+          navigate(normalizeNotificationUrl(toast.url));
+        }
       }}
     >
       <button 

@@ -1,5 +1,6 @@
 import * as firebaseAdmin from '../lib/firebase-admin.js';
 import { isTeamMatch } from '../lib/teamUtils.js';
+import { NOTIFICATION_URLS } from '../utils/notificationUrls.js';
 
 let getAdminDb = () => firebaseAdmin.adminDb;
 export function setAdminDbMock(mock: any) { getAdminDb = () => mock; }
@@ -265,13 +266,24 @@ export async function payoutLink4Segment(segmentId: string) {
             createdAt: Date.now()
           });
 
+          const segData = segmentDoc.data() || {};
+          const allowedSports = Array.isArray(segData.allowedSports) ? segData.allowedSports : [];
+          const isTurfSegment =
+            allowedSports.includes('HORSE_RACING') ||
+            allowedSports.includes('HORSE') ||
+            (segData.name || '').toLowerCase().includes('turf');
           const notificationsRef = adminDb.collection('notifications').doc();
           transaction.set(notificationsRef, {
-            title: 'Link4 Winner! 🎉',
-            body: `You won the Link4 Segment! ${payoutAmount} links have been added to your account.`,
+            title: isTurfSegment ? 'Turf Winner! 🎉' : 'Link4 Winner! 🎉',
+            body: `You won the ${isTurfSegment ? 'Turf' : 'Link4'} Segment! ${payoutAmount} links have been added to your account.`,
             audience: 'USER',
             targetUserId: winnerId,
             status: 'PENDING',
+            data: {
+              url: isTurfSegment ? NOTIFICATION_URLS.TURF : NOTIFICATION_URLS.LINK4,
+              type: isTurfSegment ? 'TURF_WIN' : 'LINK4_WIN',
+              segmentId,
+            },
             scheduledTime: Date.now(),
             createdAt: Date.now()
           });

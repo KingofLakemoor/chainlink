@@ -114,6 +114,8 @@ export function BracketsPage() {
           setBracket(activeB);
         } else {
           setBracket(null);
+          navigate('/', { replace: true });
+          return;
         }
 
         // Fetch user prediction doc
@@ -136,6 +138,7 @@ export function BracketsPage() {
       } catch (err) {
         console.error("Error fetching bracket detail:", err);
         setBracket(null);
+        navigate('/', { replace: true });
       } finally {
         setLoadingBracket(false);
       }

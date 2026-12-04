@@ -2,6 +2,7 @@ import * as firebaseAdmin from '../lib/firebase-admin.js';
 import { isTeamMatch } from '../lib/teamUtils.js';
 import { generateAndSavePickemLeaderboard, getCampaignAliases, getStaticPickemLeaderboard, setAdminDbMock as setLeaderboardAdminDbMock } from './pickemLeaderboardService.js';
 import { extractOverUnderLine } from '../utils/matchupUtils.js';
+import { NOTIFICATION_URLS } from '../utils/notificationUrls.js';
 
 let getAdminDb = () => firebaseAdmin.adminDb;
 
@@ -598,6 +599,11 @@ export async function payoutPickemCampaign(campaignId: string, options?: { force
         audience: 'USER',
         targetUserId: item.uid,
         status: 'PENDING',
+        data: {
+          url: NOTIFICATION_URLS.pickemCampaign(canonicalId, 'leaderboard'),
+          type: 'PICKEM_WIN',
+          campaignId: canonicalId,
+        },
         scheduledTime: now,
         createdAt: now
       });

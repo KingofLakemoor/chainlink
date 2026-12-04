@@ -3187,6 +3187,60 @@
     measurementId: ""
   };
 
+  // src/utils/notificationUrls.ts
+  var LEGACY_PATH_REWRITES = {
+    "/gridiron": "/gridiron-3x3"
+  };
+  var VALID_APP_ROUTE_PATTERNS = [
+    /^\/$/,
+    /^\/dashboard$/,
+    /^\/pickem(?:\/[^/]+)?$/,
+    /^\/gridiron-3x3$/,
+    /^\/brackets(?:\/[^/]+)?$/,
+    /^\/link4$/,
+    /^\/turf$/,
+    /^\/mypicks$/,
+    /^\/advanced-metrics$/,
+    /^\/leaderboards$/,
+    /^\/hall-of-fame$/,
+    /^\/shop$/,
+    /^\/sponsor$/,
+    /^\/help$/,
+    /^\/admin(?:\/.*)?$/
+  ];
+  function isValidNotificationRoute(pathname) {
+    const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+    return VALID_APP_ROUTE_PATTERNS.some((pattern) => pattern.test(normalized));
+  }
+  function normalizeNotificationUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return "/";
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return "/";
+    if (trimmed.startsWith("//")) return "/";
+    let path;
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      } catch (e) {
+        return "/";
+      }
+    } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+      return "/";
+    } else {
+      path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    }
+    const queryOrHashIdx = path.search(/[?#]/);
+    const rawPathname = queryOrHashIdx === -1 ? path : path.slice(0, queryOrHashIdx);
+    const suffix = queryOrHashIdx === -1 ? "" : path.slice(queryOrHashIdx);
+    const cleanPathname = rawPathname.length > 1 ? rawPathname.replace(/\/+$/, "") : rawPathname;
+    const rewrittenPathname = LEGACY_PATH_REWRITES[cleanPathname] || cleanPathname || "/";
+    if (!isValidNotificationRoute(rewrittenPathname)) {
+      return "/";
+    }
+    return `${rewrittenPathname}${suffix}`;
+  }
+
   // src/sw.ts
   self.addEventListener("install", () => {
     self.skipWaiting();
@@ -3214,19 +3268,33 @@
       self.skipWaiting();
     }
   });
+  function resolveSameOriginUrl(rawUrl) {
+    const safePath = normalizeNotificationUrl(rawUrl);
+    try {
+      const resolved = new URL(safePath, self.location.origin);
+      if (resolved.origin !== self.location.origin) {
+        return new URL("/", self.location.origin);
+      }
+      return resolved;
+    } catch (e) {
+      return new URL("/", self.location.origin);
+    }
+  }
   try {
     const app = initializeApp(firebase_applet_config_default);
     const messaging = getMessagingInSw(app);
     onBackgroundMessage(messaging, (payload) => {
-      var _a, _b, _c, _d, _e;
+      var _a, _b, _c, _d, _e, _f;
       console.log("[sw.ts] Received background message ", payload);
       const title = ((_a = payload.notification) == null ? void 0 : _a.title) || ((_b = payload.data) == null ? void 0 : _b.title) || "ChainLink Update";
       const body = ((_c = payload.notification) == null ? void 0 : _c.body) || ((_d = payload.data) == null ? void 0 : _d.body);
+      const rawUrl = ((_e = payload.data) == null ? void 0 : _e.url) || ((_f = payload.data) == null ? void 0 : _f.link) || "/";
+      const resolvedUrl = resolveSameOriginUrl(rawUrl);
       const notificationOptions = {
         body,
         icon: "/logo.png",
         data: {
-          url: ((_e = payload.data) == null ? void 0 : _e.url) || "/"
+          url: resolvedUrl.pathname + resolvedUrl.search + resolvedUrl.hash
         }
       };
       self.registration.showNotification(title, notificationOptions);
@@ -3235,21 +3303,60 @@
     console.error("Failed to initialize Firebase Messaging in Service Worker", error);
   }
   self.addEventListener("notificationclick", function(event) {
-    var _a;
+    var _a, _b;
     event.notification.close();
-    const urlToOpen = ((_a = event.notification.data) == null ? void 0 : _a.url) || "/";
+    const fallbackHref = new URL("/", self.location.origin).href;
+    const rawUrl = ((_a = event.notification.data) == null ? void 0 : _a.url) || ((_b = event.notification.data) == null ? void 0 : _b.link) || "/";
+    const targetUrl = resolveSameOriginUrl(rawUrl);
+    const targetHref = targetUrl.href;
+    const targetPath = targetUrl.pathname + targetUrl.search + targetUrl.hash;
     event.waitUntil(
-      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
-        for (let i = 0; i < windowClients.length; i++) {
-          const client = windowClients[i];
-          if (client.url.includes(urlToOpen) && "focus" in client) {
-            return client.focus();
+      (() => __async(null, null, function* () {
+        try {
+          const windowClients = yield self.clients.matchAll({ type: "window", includeUncontrolled: true });
+          for (const client of windowClients) {
+            try {
+              const clientUrl = new URL(client.url);
+              if (clientUrl.origin === targetUrl.origin && clientUrl.pathname === targetUrl.pathname && clientUrl.search === targetUrl.search && "focus" in client) {
+                return yield client.focus();
+              }
+            } catch (e) {
+            }
+          }
+          const sameOriginClient = windowClients.find((client) => {
+            try {
+              return new URL(client.url).origin === self.location.origin;
+            } catch (e) {
+              return false;
+            }
+          });
+          if (sameOriginClient) {
+            if ("focus" in sameOriginClient) {
+              yield sameOriginClient.focus();
+            }
+            if ("navigate" in sameOriginClient && typeof sameOriginClient.navigate === "function") {
+              try {
+                yield sameOriginClient.navigate(targetHref);
+                return sameOriginClient;
+              } catch (e) {
+              }
+            }
+            sameOriginClient.postMessage({ type: "NOTIFICATION_NAVIGATE", url: targetPath });
+            return sameOriginClient;
+          }
+          if (self.clients.openWindow) {
+            try {
+              return yield self.clients.openWindow(targetHref);
+            } catch (e) {
+              return yield self.clients.openWindow(fallbackHref);
+            }
+          }
+        } catch (e) {
+          if (self.clients.openWindow) {
+            return self.clients.openWindow(fallbackHref);
           }
         }
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(urlToOpen);
-        }
-      })
+      }))()
     );
   });
 })();

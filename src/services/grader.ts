@@ -1,5 +1,6 @@
 import * as firebaseAdmin from '../lib/firebase-admin.js';
 import { extractOverUnderLine } from '../utils/matchupUtils.js';
+import { NOTIFICATION_URLS } from '../utils/notificationUrls.js';
 
 // Allows test script to override adminDb
 let getAdminDb = () => firebaseAdmin.adminDb;
@@ -264,6 +265,10 @@ export async function gradeSingleMatchup(matchup: any) {
             body: `${userData.username || userData.name || 'A user'} just hit an incredible 10-win chain!`,
             audience: 'GLOBAL',
             status: 'PENDING',
+            data: {
+              url: NOTIFICATION_URLS.LEADERBOARDS,
+              type: 'W10_CHAIN',
+            },
             scheduledTime: Date.now(),
             createdAt: Date.now()
           });
@@ -339,6 +344,11 @@ export async function gradeSingleMatchup(matchup: any) {
           audience: 'USER',
           targetUserId: userId,
           status: 'PENDING',
+          data: {
+            url: NOTIFICATION_URLS.MAIN_PICKS,
+            type: 'PICK_GRADED',
+            pickStatus,
+          },
           scheduledTime: Date.now(),
           createdAt: Date.now()
         });

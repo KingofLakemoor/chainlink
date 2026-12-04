@@ -236,7 +236,12 @@ export default function PickEmPage() {
         let initialCampaign = camps.length > 0 ? camps[0] : null;
         if (campaignId) {
           const found = camps.find(c => c.id === campaignId || getCampaignIds(c, allCamps).includes(campaignId));
-          if (found) initialCampaign = found;
+          if (found) {
+            initialCampaign = found;
+          } else {
+            navigate('/', { replace: true });
+            return;
+          }
         }
 
         if (initialCampaign) {
@@ -248,6 +253,9 @@ export default function PickEmPage() {
         }
       } catch (err) {
         console.error(err);
+        if (campaignId) {
+          navigate('/', { replace: true });
+        }
       } finally {
         setLoading(false);
       }

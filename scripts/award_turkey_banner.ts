@@ -75,6 +75,10 @@ async function awardTurkeyBanner() {
       audience: "USER",
       targetUserId: userDoc.id,
       status: "PENDING",
+      data: {
+        url: "/dashboard",
+        type: "BANNER_AWARD",
+      },
       scheduledTime: Date.now(),
       createdAt: Date.now()
     });

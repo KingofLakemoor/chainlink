@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import admin from 'firebase-admin';
+import { NOTIFICATION_URLS } from '../utils/notificationUrls.js';
 
 export function startMonthlyRolloverJob() {
   // Run on the 1st of every month at 00:00 (midnight)
@@ -693,6 +694,11 @@ export async function executeRollover(adminDb: FirebaseFirestore.Firestore, mont
     body: `The month of ${monthLabel} has concluded! Here are the winners:\n\n${notifBody}`,
     audience: 'GLOBAL',
     status: 'PENDING',
+    data: {
+      url: NOTIFICATION_URLS.LEADERBOARDS,
+      type: 'MONTHLY_WINNERS',
+      monthKey: monthKeyToArchive,
+    },
     scheduledTime: Date.now(),
     createdAt: Date.now()
   });

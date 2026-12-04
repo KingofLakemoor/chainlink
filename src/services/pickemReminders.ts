@@ -1,5 +1,6 @@
 import { adminDb } from '../lib/firebase-admin.js';
 import { getCurrentFootballWeek } from '../utils/footballWeek.js';
+import { NOTIFICATION_URLS } from '../utils/notificationUrls.js';
 
 let reminderInterval: NodeJS.Timeout | null = null;
 
@@ -128,16 +129,27 @@ export async function processPickemCampaignReminders(now: number, dayInfo: Retur
 
         const dayName = dayTag === 'thu' ? 'Thursday' : (dayTag === 'fri' ? 'Friday' : (dayTag === 'sat' ? 'Saturday' : (dayTag === 'sun' ? 'Sunday' : 'Upcoming')));
 
+        const reminderBody = `${dayName} Pick 'Em Reminder: You still have ${missing} pick${missing > 1 ? 's' : ''} to make for Week ${campaign.currentWeek}! Games start soon.`;
+        const campaignUrl = NOTIFICATION_URLS.pickemCampaign(campaignDoc.id);
+        const notifNow = Date.now();
+
         notifBatch.set(notifRef, {
           userId: pId,
           targetUserId: pId,
           status: 'PENDING',
           audience: 'USER',
           title: `Missing Picks: ${campaign.theme?.title || campaign.name}`,
-          message: `${dayName} Pick 'Em Reminder: You still have ${missing} pick${missing > 1 ? 's' : ''} to make for Week ${campaign.currentWeek}! Games start soon.`,
-          link: `/pickem/${campaignDoc.id}`,
+          body: reminderBody,
+          message: reminderBody,
+          link: campaignUrl,
+          data: {
+            url: campaignUrl,
+            type: 'PICKEM_REMINDER',
+            campaignId: campaignDoc.id,
+          },
           read: false,
-          createdAt: Date.now(),
+          scheduledTime: notifNow,
+          createdAt: notifNow,
           dedupeId: dedupeId
         });
         notifOpCount++;
@@ -216,16 +228,26 @@ export async function processGridironReminders(now: number, dayInfo: ReturnType<
 
         const dayName = dayTag === 'thu' ? 'Thursday' : (dayTag === 'sat' ? 'Saturday' : 'Sunday');
 
+        const reminderBody = `${dayName} Gridiron 3x3 Reminder: You still have ${missing} pick${missing > 1 ? 's' : ''} left for Week ${weekNumber}! Submit your picks before kickoff.`;
+        const notifNow = Date.now();
+
         notifBatch.set(notifRef, {
           userId: uid,
           targetUserId: uid,
           status: 'PENDING',
           audience: 'USER',
           title: `Gridiron 3x3 Reminder: ${contest.name || 'Contest Group'}`,
-          message: `${dayName} Gridiron 3x3 Reminder: You still have ${missing} pick${missing > 1 ? 's' : ''} left for Week ${weekNumber}! Submit your picks before kickoff.`,
-          link: `/gridiron`,
+          body: reminderBody,
+          message: reminderBody,
+          link: NOTIFICATION_URLS.GRIDIRON_3X3,
+          data: {
+            url: NOTIFICATION_URLS.GRIDIRON_3X3,
+            type: 'GRIDIRON_REMINDER',
+            contestId,
+          },
           read: false,
-          createdAt: Date.now(),
+          scheduledTime: notifNow,
+          createdAt: notifNow,
           dedupeId: dedupeId
         });
         notifOpCount++;

@@ -12,6 +12,7 @@ import { isBeforeThursdaySpreadLock } from '../utils/footballWeek.js';
 import { getMatchupStartTime, resolveOddsThresholds } from '../utils/matchupUtils.js';
 import { ScraperConfig } from '../types/odds.js';
 import { generateAndSavePickemLeaderboard } from './pickemLeaderboardService.js';
+import { NOTIFICATION_URLS } from '../utils/notificationUrls.js';
 
 export async function cancelQueuedPicksForPropDoc(adminDb: any, propDoc: any, batch?: any): Promise<number> {
     let localBatch = batch || adminDb.batch();
@@ -60,6 +61,10 @@ export async function cancelQueuedPicksForPropDoc(adminDb: any, propDoc: any, ba
                 audience: 'USER',
                 targetUserId: pickData.userId,
                 status: 'PENDING',
+                data: {
+                    url: NOTIFICATION_URLS.MAIN_PICKS,
+                    type: 'PICK_CANCELLED',
+                },
                 scheduledTime: Date.now(),
                 createdAt: Date.now()
             });
@@ -157,6 +162,10 @@ export async function processDependentProps(adminDb: any, gameId: string | numbe
                         audience: 'USER',
                         targetUserId: pickData.userId,
                         status: 'PENDING',
+                        data: {
+                            url: NOTIFICATION_URLS.MAIN_PICKS,
+                            type: 'PICK_CANCELLED',
+                        },
                         scheduledTime: Date.now(),
                         createdAt: Date.now()
                     });
@@ -1180,6 +1189,10 @@ export async function syncLeagueSchedules(
                             audience: 'USER',
                             targetUserId: pickData.userId,
                             status: 'PENDING',
+                            data: {
+                                url: NOTIFICATION_URLS.MAIN_PICKS,
+                                type: 'PICK_CANCELLED',
+                            },
                             scheduledTime: Date.now(),
                             createdAt: Date.now()
                         });
